@@ -75,7 +75,7 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
           isFavorite ? 'text-[#EF233C]' : 'text-slate-500 hover:text-white'
         }`}
       >
-        <Heart className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`} />
+        <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} />
       </button>
     </div>
   );

@@ -1348,7 +1348,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white hover:bg-white/10"
           >
-            {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             <span className="hidden sm:inline">
               {isFullscreen ? 'Perkecil' : 'Layar Penuh'}
             </span>

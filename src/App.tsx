@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Heart,
   Home,
-  ListPlus,
   Maximize2,
   Radio,
   RefreshCw,
@@ -14,20 +13,18 @@ import { ChannelCard } from './components/ChannelCard';
 import { LeagueScheduleSection } from './components/LeagueScheduleSection';
 import { LiveTVPlayer } from './components/LiveTVPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PlaylistModal } from './components/PlaylistModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { CURATED_CHANNELS } from './data/curatedChannels';
 import type {
   Channel,
   ChannelCategory,
-  CustomPlaylistSource,
   StreamMode,
 } from './types/tv';
 
 type MediaTab = 'semua' | 'tv' | 'radio';
 type FilterTab = ChannelCategory | 'Favorit';
 type RadioRegionTab = 'Semua' | 'Jogja' | 'Jawa Tengah' | 'Jakarta & Nasional' | 'Religi & Budaya' | 'Internasional' | 'Favorit';
-type MobileTab = 'beranda' | 'tv' | 'radio' | 'favorit' | 'playlist';
+type MobileTab = 'beranda' | 'tv' | 'radio' | 'favorit';
 
 const TV_CATEGORIES: FilterTab[] = [
   'Semua',
@@ -73,8 +70,6 @@ const RADIO_REGIONS: RadioRegionTab[] = [
 ];
 
 const STORAGE_FAVORITES = 'bittv_favorites_v1';
-const STORAGE_CUSTOM_CHANNELS = 'bittv_custom_channels_v1';
-const STORAGE_PLAYLISTS = 'bittv_playlists_v1';
 const STORAGE_LAST_CHANNEL = 'bittv_last_channel_v1';
 
 function isRadioChannel(ch: Channel): boolean {
@@ -139,22 +134,6 @@ export default function App() {
   const catalogSectionRef = useRef<HTMLElement>(null);
 
   const [remoteChannels, setRemoteChannels] = useState<Channel[]>([]);
-  const [customChannels, setCustomChannels] = useState<Channel[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_CHANNELS);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [savedPlaylists, setSavedPlaylists] = useState<CustomPlaylistSource[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_PLAYLISTS);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_FAVORITES);
@@ -167,7 +146,7 @@ export default function App() {
   const allChannels = useMemo(() => {
     const merged: Channel[] = [];
     const seenIds = new Set<string>();
-    for (const c of [...CURATED_CHANNELS, ...customChannels]) {
+    for (const c of CURATED_CHANNELS) {
       if (!seenIds.has(c.id)) {
         merged.push(c);
         seenIds.add(c.id);
@@ -185,7 +164,7 @@ export default function App() {
       }
     }
     return merged;
-  }, [remoteChannels, customChannels]);
+  }, [remoteChannels]);
 
   const [activeChannelId, setActiveChannelId] = useState<string>(() => {
     try {
@@ -206,7 +185,6 @@ export default function App() {
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [streamMode, setStreamMode] = useState<StreamMode>('direct');
   const [isLoadingRemote, setIsLoadingRemote] = useState(false);
-  const [isPlaylistOpen, setIsPlaylistOpen] = useState(false);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [isScreenOff, setIsScreenOff] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('beranda');
@@ -247,22 +225,6 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [favorites]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_CUSTOM_CHANNELS, JSON.stringify(customChannels));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [customChannels]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_PLAYLISTS, JSON.stringify(savedPlaylists));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [savedPlaylists]);
 
   useEffect(() => {
     try {
@@ -372,20 +334,6 @@ export default function App() {
     );
   };
 
-  const handleImportChannels = (imported: Channel[], sourceMeta?: CustomPlaylistSource) => {
-    setCustomChannels((prev) => [...imported, ...prev]);
-    if (sourceMeta) {
-      setSavedPlaylists((prev) => [sourceMeta, ...prev]);
-    }
-    if (imported[0]) {
-      handleSelectChannel(imported[0]);
-    }
-  };
-
-  const handleRemovePlaylist = (playlistId: string) => {
-    setSavedPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
-  };
-
   const switchMediaTab = (tab: MediaTab, category: FilterTab = 'Semua') => {
     setMediaTab(tab);
     setActiveFilter(category);
@@ -474,10 +422,7 @@ export default function App() {
 
           {/* Zone 3: Single Primary Action */}
           <div className="flex items-center shrink-0">
-            <PWAInstallButton
-              onFallbackAction={() => setIsPlaylistOpen(true)}
-              fallbackLabel="Import M3U"
-            />
+            <PWAInstallButton />
           </div>
         </div>
       </header>
@@ -530,27 +475,27 @@ export default function App() {
                 </h1>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsPlayerFullscreen(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#EF233C] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#D91E36] whitespace-nowrap shrink-0"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#EF233C] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#D91E36] whitespace-nowrap shrink-0"
                 >
-                  <Maximize2 className="h-3.5 w-3.5" />
+                  <Maximize2 className="h-3 w-3" />
                   <span>Layar Penuh</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => toggleFavorite(activeChannel.id)}
-                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     isCurrentFavorite
                       ? 'border-[#EF233C]/50 bg-[#EF233C]/15 text-white'
                       : 'border-white/10 bg-[#13151C] text-slate-300 hover:border-white/20 hover:text-white'
                   }`}
                 >
                   <Heart
-                    className={`h-3.5 w-3.5 ${isCurrentFavorite ? 'fill-[#EF233C] text-[#EF233C]' : ''}`}
+                    className={`h-3 w-3 ${isCurrentFavorite ? 'fill-[#EF233C] text-[#EF233C]' : ''}`}
                   />
                   <span>{isCurrentFavorite ? 'Favorit' : 'Simpan'}</span>
                 </button>
@@ -836,12 +781,12 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Fixed Bottom Thumb Navigation (< lg) — Includes Beranda, TV, Radio, Favorit, Playlist */}
+      {/* Mobile Fixed Bottom Thumb Navigation (< lg) — Includes Beranda, TV, Radio, Favorit */}
       <nav
         aria-label="Navigasi seluler"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0D0F15]/95 backdrop-blur-md pb-safe lg:hidden"
       >
-        <div className="grid h-14 grid-cols-5 items-center">
+        <div className="grid h-14 grid-cols-4 items-center">
           <button
             type="button"
             onClick={() => {
@@ -852,7 +797,7 @@ export default function App() {
               mobileTab === 'beranda' ? 'text-[#EF233C]' : 'text-slate-400'
             }`}
           >
-            <Home className="h-5 w-5" />
+            <Home className="h-4 w-4" />
             <span>Beranda</span>
           </button>
 
@@ -863,7 +808,7 @@ export default function App() {
               mobileTab === 'tv' ? 'text-[#EF233C]' : 'text-slate-400'
             }`}
           >
-            <Tv className="h-5 w-5" />
+            <Tv className="h-4 w-4" />
             <span>TV</span>
           </button>
 
@@ -874,7 +819,7 @@ export default function App() {
               mobileTab === 'radio' ? 'text-[#EF233C]' : 'text-slate-400'
             }`}
           >
-            <Radio className="h-5 w-5" />
+            <Radio className="h-4 w-4" />
             <span>Radio</span>
           </button>
 
@@ -890,33 +835,11 @@ export default function App() {
               mobileTab === 'favorit' ? 'text-[#EF233C]' : 'text-slate-400'
             }`}
           >
-            <Heart className="h-5 w-5" />
+            <Heart className="h-4 w-4" />
             <span>Favorit</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMobileTab('playlist');
-              setIsPlaylistOpen(true);
-            }}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-              mobileTab === 'playlist' ? 'text-[#EF233C]' : 'text-slate-400'
-            }`}
-          >
-            <ListPlus className="h-5 w-5" />
-            <span>Playlist</span>
           </button>
         </div>
       </nav>
-
-      <PlaylistModal
-        isOpen={isPlaylistOpen}
-        onClose={() => setIsPlaylistOpen(false)}
-        savedPlaylists={savedPlaylists}
-        onImportChannels={handleImportChannels}
-        onRemovePlaylist={handleRemovePlaylist}
-      />
 
       <OfflineIndicator />
     </div>

@@ -607,7 +607,7 @@ async function fetchLeagueSchedules(): Promise<LeagueScheduleItem[]> {
     const wibOffsetMs = 7 * 60 * 60 * 1000;
     const dateStrings: string[] = [];
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = -1; i < 7; i++) {
       const d = new Date(nowUtc + wibOffsetMs + i * 24 * 60 * 60 * 1000);
       dateStrings.push(d.toISOString().slice(0, 10).replace(/-/g, ''));
     }

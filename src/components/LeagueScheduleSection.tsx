@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
 import type { LeagueMatch, LeagueScope } from '../types/tv';
 
+type ViewMode = 'semua' | 'skor' | 'jadwal';
+
 export const LeagueScheduleSection: React.FC = () => {
   const [matches, setMatches] = useState<LeagueMatch[]>([]);
   const [scope, setScope] = useState<LeagueScope>('indonesia');
+  const [viewMode, setViewMode] = useState<ViewMode>('semua');
   const [selectedLeague, setSelectedLeague] = useState<string>('Semua');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasError, setHasError] = useState<boolean>(false);
@@ -41,9 +44,24 @@ export const LeagueScheduleSection: React.FC = () => {
   }, [scopedMatches]);
 
   const visibleList = useMemo(() => {
-    if (selectedLeague === 'Semua') return scopedMatches;
-    return scopedMatches.filter((m) => m.league === selectedLeague);
-  }, [scopedMatches, selectedLeague]);
+    const byLeague =
+      selectedLeague === 'Semua'
+        ? scopedMatches
+        : scopedMatches.filter((m) => m.league === selectedLeague);
+
+    if (viewMode === 'skor') {
+      return byLeague.filter((m) => m.status === 'live' || m.status === 'finished');
+    }
+    if (viewMode === 'jadwal') {
+      return byLeague.filter((m) => m.status === 'upcoming');
+    }
+
+    // Mode 'semua': tampilkan live, lalu 2 skor terbaru, lalu jadwal mendatang, lalu sisa hasil
+    const live = byLeague.filter((m) => m.status === 'live');
+    const finished = byLeague.filter((m) => m.status === 'finished');
+    const upcoming = byLeague.filter((m) => m.status === 'upcoming');
+    return [...live, ...finished.slice(0, 2), ...upcoming, ...finished.slice(2)];
+  }, [scopedMatches, selectedLeague, viewMode]);
 
   const displayedMatches = isExpanded ? visibleList : visibleList.slice(0, 6);
 
@@ -76,9 +94,9 @@ export const LeagueScheduleSection: React.FC = () => {
             id="jadwal-liga-heading"
             className="font-display text-sm font-semibold text-white sm:text-base"
           >
-            Jadwal Liga
+            Jadwal &amp; Skor Liga
           </h2>
-          <span className="text-xs text-slate-400">· 7 hari ke depan</span>
+          <span className="text-xs text-slate-400">· WIB</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -119,8 +137,8 @@ export const LeagueScheduleSection: React.FC = () => {
             type="button"
             onClick={loadSchedules}
             disabled={isLoading}
-            title="Segarkan jadwal liga"
-            aria-label="Segarkan jadwal liga"
+            title="Segarkan jadwal & skor"
+            aria-label="Segarkan jadwal dan skor"
             className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/10 bg-[#0A0B0F] text-slate-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -128,37 +146,60 @@ export const LeagueScheduleSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Optional Simple Sub-Filter for Foreign Leagues */}
-      {leagueOptions.length > 0 && (
-        <div
-          role="tablist"
-          aria-label="Filter kompetisi"
-          className="channel-scroll mt-3 flex items-center gap-1.5 overflow-x-auto pb-1"
-        >
-          {leagueOptions.map((lg) => {
-            const active = selectedLeague === lg;
-            return (
-              <button
-                key={lg}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setSelectedLeague(lg);
-                  setIsExpanded(false);
-                }}
-                className={`min-h-[34px] rounded-xl px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-white text-[#0A0B0F]'
-                    : 'border border-white/8 bg-[#0A0B0F] text-slate-300 hover:border-white/20 hover:text-white'
-                }`}
-              >
-                {lg}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {/* Simple Status Filter + Optional Foreign League Sub-Filter */}
+      <div className="channel-scroll mt-3 flex items-center gap-1.5 overflow-x-auto pb-1">
+        {(
+          [
+            { key: 'semua', label: 'Semua' },
+            { key: 'skor', label: 'Skor' },
+            { key: 'jadwal', label: 'Jadwal' },
+          ] as const
+        ).map((tab) => {
+          const active = viewMode === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => {
+                setViewMode(tab.key);
+                setIsExpanded(false);
+              }}
+              className={`min-h-[34px] rounded-xl px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-white text-[#0A0B0F]'
+                  : 'border border-white/8 bg-[#0A0B0F] text-slate-300 hover:border-white/20 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+
+        {leagueOptions.length > 0 && (
+          <span aria-hidden="true" className="mx-1 h-4 w-px bg-white/10 shrink-0" />
+        )}
+
+        {leagueOptions.slice(1).map((lg) => {
+          const active = selectedLeague === lg;
+          return (
+            <button
+              key={lg}
+              type="button"
+              onClick={() => {
+                setSelectedLeague(active ? 'Semua' : lg);
+                setIsExpanded(false);
+              }}
+              className={`min-h-[34px] rounded-xl px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-white/20 text-white'
+                  : 'border border-white/8 bg-[#0A0B0F] text-slate-400 hover:border-white/20 hover:text-white'
+              }`}
+            >
+              {lg}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Match List */}
       {isLoading && matches.length === 0 ? (
@@ -172,7 +213,7 @@ export const LeagueScheduleSection: React.FC = () => {
         </div>
       ) : hasError && matches.length === 0 ? (
         <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0A0B0F] px-4 py-3 text-xs text-slate-400">
-          <span>Jadwal pertandingan belum dapat dimuat saat ini.</span>
+          <span>Jadwal dan skor belum dapat dimuat saat ini.</span>
           <button
             type="button"
             onClick={loadSchedules}
@@ -183,7 +224,7 @@ export const LeagueScheduleSection: React.FC = () => {
         </div>
       ) : displayedMatches.length === 0 ? (
         <div className="mt-3 rounded-xl border border-white/8 bg-[#0A0B0F] px-4 py-4 text-center text-xs text-slate-400">
-          Belum ada jadwal pertandingan dalam 7 hari ke depan untuk kategori ini.
+          Belum ada data pertandingan untuk filter ini.
         </div>
       ) : (
         <>
@@ -209,23 +250,31 @@ export const LeagueScheduleSection: React.FC = () => {
                         match.status === 'live'
                           ? 'text-[#EF233C]'
                           : match.status === 'finished'
-                            ? 'text-slate-400'
-                            : 'text-slate-200'
+                            ? 'text-emerald-400'
+                            : 'text-slate-300'
                       }`}
                     >
                       {match.statusText}
                     </span>
                   </div>
 
-                  {/* Matchup */}
+                  {/* Matchup & Score */}
                   <div className="flex items-center justify-between gap-2 text-xs sm:text-[13px]">
-                    <span className="truncate font-semibold text-slate-100">
+                    <span className="min-w-0 flex-1 truncate font-semibold text-slate-100">
                       {match.homeTeam}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
+                    <span
+                      className={`shrink-0 font-mono tabular-nums font-bold ${
+                        showScore
+                          ? match.status === 'live'
+                            ? 'text-sm text-[#EF233C]'
+                            : 'text-sm text-white'
+                          : 'text-[11px] font-medium text-slate-500'
+                      }`}
+                    >
                       {showScore ? `${match.homeScore} - ${match.awayScore}` : 'vs'}
                     </span>
-                    <span className="truncate text-right font-semibold text-slate-100">
+                    <span className="min-w-0 flex-1 truncate text-right font-semibold text-slate-100">
                       {match.awayTeam}
                     </span>
                   </div>
