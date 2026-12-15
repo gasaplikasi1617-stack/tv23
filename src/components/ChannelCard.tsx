@@ -1,11 +1,12 @@
 import React from 'react';
-import { Heart, Play, Radio } from 'lucide-react';
+import { Eye, Heart, Play, Radio } from 'lucide-react';
 import type { Channel } from '../types/tv';
 
 interface ChannelCardProps {
   channel: Channel;
   isActive: boolean;
   isFavorite: boolean;
+  viewerCount?: number;
   onSelect: (channel: Channel) => void;
   onToggleFavorite: (channelId: string) => void;
 }
@@ -14,6 +15,7 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
   channel,
   isActive,
   isFavorite,
+  viewerCount,
   onSelect,
   onToggleFavorite,
 }) => {
@@ -63,6 +65,15 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
             </span>
             <span aria-hidden="true">·</span>
             <span className="truncate">{channel.country}</span>
+            {typeof viewerCount === 'number' && viewerCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-400 tabular-nums">
+                  <Eye className="h-3 w-3" />
+                  {viewerCount.toLocaleString('id-ID')}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </button>

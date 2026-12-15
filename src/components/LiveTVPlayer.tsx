@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import {
   ChevronLeft,
   ChevronRight,
+  Eye,
   EyeOff,
   Headphones,
   List,
@@ -33,6 +34,8 @@ interface LiveTVPlayerProps {
   streamMode: StreamMode;
   isFullscreen: boolean;
   isScreenOff: boolean;
+  channelViewers?: number;
+  totalViewers?: number;
   onToggleFullscreen: (force?: boolean) => void;
   onToggleScreenOff: (force?: boolean) => void;
   onChangeStreamMode: (mode: StreamMode) => void;
@@ -62,6 +65,8 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   streamMode,
   isFullscreen,
   isScreenOff,
+  channelViewers,
+  totalViewers,
   onToggleFullscreen,
   onToggleScreenOff,
   onChangeStreamMode,
@@ -1054,11 +1059,25 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           </div>
         </div>
 
-        <div className="pointer-events-auto flex shrink-0 items-center gap-3 text-xs font-medium">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2.5 text-xs font-medium sm:gap-3">
           {status === 'playing' && (
             <span className="inline-flex items-center gap-1.5 text-white">
               <span className="h-2 w-2 rounded-full bg-[#EF233C] animate-pulse" />
               {isRadio ? 'ON AIR' : 'LIVE'}
+            </span>
+          )}
+          {typeof channelViewers === 'number' && channelViewers > 0 && (
+            <span
+              title={`${channelViewers.toLocaleString('id-ID')} penonton live di saluran ini${
+                typeof totalViewers === 'number' && totalViewers > channelViewers
+                  ? ` · ${totalViewers.toLocaleString('id-ID')} total online`
+                  : ''
+              }`}
+              className="inline-flex items-center gap-1 rounded-md bg-black/45 px-2 py-0.5 text-[11px] font-medium text-slate-100 tabular-nums backdrop-blur-xs"
+            >
+              <Eye className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{channelViewers.toLocaleString('id-ID')}</span>
+              <span className="hidden text-slate-300 sm:inline">menonton</span>
             </span>
           )}
           {sleepRemainingSec > 0 && (

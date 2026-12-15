@@ -704,9 +704,138 @@ async function fetchLeagueSchedules(): Promise<LeagueScheduleItem[]> {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use(express.text({ type: 'text/plain', limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'rt23tv-server' });
+  });
+
+  // Real-time live viewer presence store & SSE broadcast
+  const VIEWER_TTL_MS = 45_000;
+  const activeViewers = new Map<string, { channelId: string; lastSeen: number }>();
+  const viewerSseClients = new Set<express.Response>();
+
+  const pruneExpiredViewers = (): boolean => {
+    const cutoff = Date.now() - VIEWER_TTL_MS;
+    let changed = false;
+    for (const [sid, session] of activeViewers.entries()) {
+      if (session.lastSeen < cutoff) {
+        activeViewers.delete(sid);
+        changed = true;
+      }
+    }
+    return changed;
+  };
+
+  const getViewerStats = (channelId?: string) => {
+    pruneExpiredViewers();
+    const perChannel: Record<string, number> = {};
+    for (const session of activeViewers.values()) {
+      perChannel[session.channelId] = (perChannel[session.channelId] || 0) + 1;
+    }
+    const totalViewers = activeViewers.size;
+    const channelViewers = channelId ? perChannel[channelId] || 0 : totalViewers;
+    return { totalViewers, channelViewers, perChannel };
+  };
+
+  const broadcastViewers = () => {
+    if (viewerSseClients.size === 0) return;
+    const stats = getViewerStats();
+    const payload = `data: ${JSON.stringify({
+      totalViewers: stats.totalViewers,
+      perChannel: stats.perChannel,
+    })}\n\n`;
+    for (const client of viewerSseClients) {
+      try {
+        client.write(payload);
+      } catch {
+        viewerSseClients.delete(client);
+      }
+    }
+  };
+
+  const viewerCleanupTimer = setInterval(() => {
+    if (pruneExpiredViewers()) {
+      broadcastViewers();
+    }
+  }, 15_000);
+  viewerCleanupTimer.unref();
+
+  app.get('/api/viewers', (req, res) => {
+    const channelId = typeof req.query.channelId === 'string' ? req.query.channelId : undefined;
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(getViewerStats(channelId));
+  });
+
+  app.post('/api/viewers', (req, res) => {
+    const body = typeof req.body === 'object' && req.body !== null ? req.body : {};
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim().slice(0, 128) : '';
+    const channelId = typeof body.channelId === 'string' ? body.channelId.trim().slice(0, 128) : '';
+
+    if (!sessionId || !channelId) {
+      res.status(400).json({ error: 'sessionId and channelId are required' });
+      return;
+    }
+
+    const prev = activeViewers.get(sessionId);
+    const changed = !prev || prev.channelId !== channelId;
+    activeViewers.set(sessionId, { channelId, lastSeen: Date.now() });
+
+    if (changed) {
+      broadcastViewers();
+    }
+
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(getViewerStats(channelId));
+  });
+
+  app.post('/api/viewers/leave', (req, res) => {
+    let parsed: { sessionId?: unknown } = {};
+    if (typeof req.body === 'string') {
+      try {
+        parsed = JSON.parse(req.body);
+      } catch {
+        parsed = {};
+      }
+    } else if (typeof req.body === 'object' && req.body !== null) {
+      parsed = req.body;
+    }
+    const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim().slice(0, 128) : '';
+    if (sessionId && activeViewers.delete(sessionId)) {
+      broadcastViewers();
+    }
+    res.status(204).end();
+  });
+
+  app.get('/api/viewers/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    viewerSseClients.add(res);
+    const initial = getViewerStats();
+    res.write(
+      `data: ${JSON.stringify({
+        totalViewers: initial.totalViewers,
+        perChannel: initial.perChannel,
+      })}\n\n`
+    );
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        viewerSseClients.delete(res);
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      viewerSseClients.delete(res);
+    });
   });
 
   app.get('/api/channels', async (_req, res) => {

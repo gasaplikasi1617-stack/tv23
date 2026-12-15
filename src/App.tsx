@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  Eye,
   Heart,
   Home,
   Maximize2,
@@ -17,6 +18,7 @@ import { LiveTVPlayer } from './components/LiveTVPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { CURATED_CHANNELS } from './data/curatedChannels';
+import { useLiveViewers } from './hooks/useLiveViewers';
 import type {
   Channel,
   ChannelCategory,
@@ -208,6 +210,8 @@ export default function App() {
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [isScreenOff, setIsScreenOff] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('beranda');
+
+  const { totalViewers, channelViewers, perChannel } = useLiveViewers(activeChannel.id);
 
   const handleToggleFullscreen = useCallback((force?: boolean) => {
     setIsPlayerFullscreen((prev) => (typeof force === 'boolean' ? force : !prev));
@@ -452,6 +456,8 @@ export default function App() {
           streamMode={streamMode}
           isFullscreen={isPlayerFullscreen}
           isScreenOff={isScreenOff}
+          channelViewers={channelViewers}
+          totalViewers={totalViewers}
           onToggleFullscreen={handleToggleFullscreen}
           onToggleScreenOff={handleToggleScreenOff}
           onChangeStreamMode={setStreamMode}
@@ -472,7 +478,7 @@ export default function App() {
             {/* Compact Now Playing Bar */}
             <div className="flex flex-col justify-between gap-3 border-b border-white/8 pb-4 sm:flex-row sm:items-center">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs text-slate-400">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
                   <span className="font-mono text-[#EF233C] tabular-nums">
                     {isRadioChannel(activeChannel)
                       ? `RADIO ${activeChannel.number}`
@@ -482,6 +488,16 @@ export default function App() {
                   <span>{activeChannel.frequency || activeChannel.category}</span>
                   <span aria-hidden="true">·</span>
                   <span>{activeChannel.country}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-emerald-400 tabular-nums">
+                    <Eye className="h-3 w-3" />
+                    {channelViewers.toLocaleString('id-ID')} penonton live
+                    {totalViewers > channelViewers ? (
+                      <span className="font-normal text-slate-400">
+                        ({totalViewers.toLocaleString('id-ID')} online)
+                      </span>
+                    ) : null}
+                  </span>
                 </div>
                 <h1 className="mt-0.5 truncate font-display text-lg font-bold text-white sm:text-xl">
                   {activeChannel.name}
@@ -753,6 +769,7 @@ export default function App() {
                       channel={channel}
                       isActive={channel.id === activeChannel.id}
                       isFavorite={favorites.includes(channel.id)}
+                      viewerCount={perChannel[channel.id]}
                       onSelect={handleSelectChannel}
                       onToggleFavorite={toggleFavorite}
                     />
@@ -792,6 +809,7 @@ export default function App() {
             <div className="channel-scroll flex-1 overflow-y-auto divide-y divide-white/6">
               {sidebarChannels.map((ch) => {
                 const isSelected = ch.id === activeChannel.id;
+                const count = perChannel[ch.id] || 0;
                 return (
                   <button
                     key={ch.id}
@@ -822,6 +840,12 @@ export default function App() {
                         {ch.frequency || ch.category}
                       </span>
                     </div>
+                    {count > 0 && (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-400 tabular-nums">
+                        <Eye className="h-3 w-3" />
+                        {count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
