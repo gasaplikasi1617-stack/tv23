@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  EyeOff,
   Heart,
   Home,
   ListPlus,
@@ -9,8 +7,6 @@ import {
   Radio,
   RefreshCw,
   Search,
-  Server,
-  Share2,
   Tv,
   X,
 } from 'lucide-react';
@@ -204,7 +200,6 @@ export default function App() {
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [isScreenOff, setIsScreenOff] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('beranda');
-  const [copiedShare, setCopiedShare] = useState(false);
 
   const handleToggleFullscreen = useCallback((force?: boolean) => {
     setIsPlayerFullscreen((prev) => (typeof force === 'boolean' ? force : !prev));
@@ -381,25 +376,6 @@ export default function App() {
     setSavedPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
   };
 
-  const handleShareChannel = async () => {
-    const shareText = `Nonton ${activeChannel.name} gratis di RT23TV`;
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: `RT23TV — ${activeChannel.name}`,
-          text: shareText,
-          url: window.location.href,
-        });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(`${shareText} · ${window.location.href}`);
-        setCopiedShare(true);
-        window.setTimeout(() => setCopiedShare(false), 2000);
-      }
-    } catch {
-      // Ignore canceled share
-    }
-  };
-
   const switchMediaTab = (tab: MediaTab, category: FilterTab = 'Semua') => {
     setMediaTab(tab);
     setActiveFilter(category);
@@ -417,7 +393,6 @@ export default function App() {
   };
 
   const isCurrentFavorite = favorites.includes(activeChannel.id);
-  const effectiveProxyActive = streamMode === 'proxy' || Boolean(activeChannel.preferProxy);
 
   return (
     <div className="min-h-screen bg-[#0A0B0F] text-slate-100">
@@ -555,15 +530,6 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => setIsScreenOff(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#13151C] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
-                >
-                  <EyeOff className="h-3.5 w-3.5" />
-                  <span>Layar Off</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => toggleFavorite(activeChannel.id)}
                   className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     isCurrentFavorite
@@ -575,38 +541,6 @@ export default function App() {
                     className={`h-3.5 w-3.5 ${isCurrentFavorite ? 'fill-[#EF233C] text-[#EF233C]' : ''}`}
                   />
                   <span>{isCurrentFavorite ? 'Favorit' : 'Simpan'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setStreamMode(effectiveProxyActive ? 'direct' : 'proxy')}
-                  title="Ganti jalur koneksi server jika siaran gagal dimuat"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#13151C] px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
-                >
-                  <Server className="h-3.5 w-3.5" />
-                  <span>{effectiveProxyActive ? 'Proxy' : 'Langsung'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsPlaylistOpen(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#13151C] px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
-                >
-                  <ListPlus className="h-3.5 w-3.5" />
-                  <span>M3U</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleShareChannel}
-                  aria-label="Bagikan saluran"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#13151C] px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
-                >
-                  {copiedShare ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Share2 className="h-3.5 w-3.5" />
-                  )}
                 </button>
               </div>
             </div>

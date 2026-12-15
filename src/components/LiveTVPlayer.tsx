@@ -840,8 +840,6 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
               <span className="font-mono">{channel.frequency || 'FM Online'}</span>
               <span aria-hidden="true">·</span>
               <span>{channel.quality}</span>
-              <span aria-hidden="true">·</span>
-              <span>Mode Layar Off Siap</span>
             </div>
 
             <h2 className="mt-1.5 font-display text-xl font-bold text-white sm:text-3xl">
@@ -1309,12 +1307,11 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           <button
             type="button"
             onClick={() => onToggleScreenOff(true)}
-            title="Matikan layar (audio tetap jalan)"
-            aria-label="Aktifkan mode layar off"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+            title="Gelapkan layar (audio tetap jalan)"
+            aria-label="Gelapkan layar"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
           >
             <EyeOff className="h-4 w-4" />
-            <span className="hidden sm:inline">Layar Off</span>
           </button>
 
           <button
