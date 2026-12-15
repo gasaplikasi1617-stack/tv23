@@ -13,6 +13,7 @@ interface ParsedChannel {
   number: string;
   name: string;
   category:
+    | 'Film & Box Office'
     | 'Nasional'
     | 'Olahraga'
     | 'Berita'
@@ -135,6 +136,18 @@ function mapCategory(
   }
   if (
     hay.includes('movie') ||
+    hay.includes('cinema') ||
+    hay.includes('film') ||
+    hay.includes('thriller') ||
+    hay.includes('box office') ||
+    hay.includes('paramount') ||
+    hay.includes('hallmark') ||
+    hay.includes('amc') ||
+    hay.includes('action')
+  ) {
+    return 'Film & Box Office';
+  }
+  if (
     hay.includes('series') ||
     hay.includes('entertain') ||
     hay.includes('music') ||
@@ -232,11 +245,13 @@ function parseM3U(
             userAgent: currentMeta.userAgent,
             preferProxy: line.startsWith('http://') || Boolean(currentMeta.referrer),
             currentProgram:
-              category === 'Olahraga'
-                ? 'Siaran Langsung Olahraga'
-                : category === 'Berita'
-                  ? 'Laporan Berita Terkini'
-                  : 'Siaran Langsung 24 Jam',
+              category === 'Film & Box Office'
+                ? 'Pemutaran Film Pilihan 24 Jam'
+                : category === 'Olahraga'
+                  ? 'Siaran Langsung Olahraga'
+                  : category === 'Berita'
+                    ? 'Laporan Berita Terkini'
+                    : 'Siaran Langsung 24 Jam',
             nextProgram: 'Program Pilihan Berikutnya',
             scheduleTime: /\[Not 24\/7\]/i.test(currentMeta.rawName) ? 'Terjadwal' : '24 Jam',
             accentColor: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
@@ -265,8 +280,11 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
   }
 
   try {
-    const [idRes, sportsRes] = await Promise.all([
+    const [idRes, moviesRes, sportsRes] = await Promise.all([
       fetch('https://iptv-org.github.io/iptv/countries/id.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+      fetch('https://iptv-org.github.io/iptv/categories/movies.m3u', {
         signal: AbortSignal.timeout(7000),
       }),
       fetch('https://iptv-org.github.io/iptv/categories/sports.m3u', {
@@ -275,25 +293,34 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
     ]);
 
     const idText = idRes.ok ? await idRes.text() : '';
+    const moviesText = moviesRes.ok ? await moviesRes.text() : '';
     const sportsText = sportsRes.ok ? await sportsRes.text() : '';
 
     const idChannels = parseM3U(idText, {
       country: 'Indonesia',
       language: 'Indonesia',
       source: 'iptv-org',
-      startIndex: 21,
-      limit: 55,
+      startIndex: 39,
+      limit: 65,
     });
+
+    const movieChannels = parseM3U(moviesText, {
+      country: 'Internasional',
+      language: 'English',
+      source: 'iptv-org',
+      startIndex: 39 + idChannels.length,
+      limit: 30,
+    }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
     const sportsChannels = parseM3U(sportsText, {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 21 + idChannels.length,
-      limit: 25,
+      startIndex: 39 + idChannels.length + movieChannels.length,
+      limit: 20,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
-    const combined = [...idChannels, ...sportsChannels];
+    const combined = [...idChannels, ...movieChannels, ...sportsChannels];
     if (combined.length > 0) {
       cachedIptvChannels = combined;
       cacheUpdatedAt = Date.now();

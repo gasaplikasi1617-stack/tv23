@@ -32,6 +32,7 @@ type MobileTab = 'beranda' | 'saluran' | 'favorit' | 'playlist';
 
 const CATEGORIES: FilterTab[] = [
   'Semua',
+  'Film & Box Office',
   'Nasional',
   'Olahraga',
   'Berita',
@@ -288,17 +289,17 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => jumpToCatalog('Film & Box Office')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
+            >
+              Film Box Office
+            </button>
+            <button
+              type="button"
               onClick={() => jumpToCatalog('Olahraga')}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
             >
               Olahraga
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog('Berita')}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-            >
-              Berita &amp; Hiburan
             </button>
             <button
               type="button"

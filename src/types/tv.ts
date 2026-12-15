@@ -1,5 +1,6 @@
 export type ChannelCategory =
   | 'Semua'
+  | 'Film & Box Office'
   | 'Nasional'
   | 'Olahraga'
   | 'Berita'
