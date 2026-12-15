@@ -36,8 +36,23 @@ export interface Channel {
   accentColor: string;
   monogram: string;
   logoUrl?: string;
+  era?: 'baru' | 'lama';
   source: 'curated' | 'iptv-org' | 'radio-browser' | 'custom';
 }
+
+export type SortCriterion =
+  | 'default'
+  | 'name-asc'
+  | 'name-desc'
+  | 'number-asc'
+  | 'quality-desc'
+  | 'viewers-desc'
+  | 'online-first'
+  | 'era-new'
+  | 'era-classic';
+
+export type CountryCriterion = 'Semua' | 'Indonesia' | 'Internasional';
+export type EraCriterion = 'Semua' | 'baru' | 'lama';
 
 export interface FeaturedHighlight {
   id: string;

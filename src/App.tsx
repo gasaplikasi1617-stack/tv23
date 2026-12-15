@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   Bell,
   Eye,
   Heart,
@@ -23,6 +24,9 @@ import { useLiveViewers } from './hooks/useLiveViewers';
 import type {
   Channel,
   ChannelCategory,
+  CountryCriterion,
+  EraCriterion,
+  SortCriterion,
   StreamMode,
 } from './types/tv';
 
@@ -91,6 +95,26 @@ const STORAGE_LAST_CHANNEL = 'bittv_last_channel_v1';
 
 function isRadioChannel(ch: Channel): boolean {
   return ch.mediaType === 'radio' || ch.category === 'Radio';
+}
+
+function getChannelEra(ch: Channel): 'baru' | 'lama' {
+  if (ch.era) return ch.era;
+  const hay = `${ch.name} ${ch.currentProgram} ${ch.nextProgram}`.toLowerCase();
+  if (/(classic|klasik|retro|nostalgia|70s|80s|90s|noir|lama)/i.test(hay)) {
+    return 'lama';
+  }
+  return 'baru';
+}
+
+function getQualityRank(quality: string): number {
+  const q = quality.toUpperCase();
+  if (q.includes('4K')) return 5;
+  if (q.includes('1080')) return 4;
+  if (q.includes('720')) return 3;
+  if (q.includes('HD')) return 2.5;
+  if (q.includes('576') || q.includes('480')) return 2;
+  if (q.includes('360') || q.includes('SD')) return 1;
+  return 0;
 }
 
 function matchesRadioRegion(ch: Channel, region: RadioRegionTab, favorites: string[]): boolean {
@@ -204,6 +228,9 @@ export default function App() {
   const [mediaTab, setMediaTab] = useState<MediaTab>('semua');
   const [activeFilter, setActiveFilter] = useState<FilterTab>('Semua');
   const [radioRegion, setRadioRegion] = useState<RadioRegionTab>('Semua');
+  const [sortBy, setSortBy] = useState<SortCriterion>('default');
+  const [countryFilter, setCountryFilter] = useState<CountryCriterion>('Semua');
+  const [eraFilter, setEraFilter] = useState<EraCriterion>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [streamMode, setStreamMode] = useState<StreamMode>('direct');
@@ -340,7 +367,7 @@ export default function App() {
 
   const filteredChannels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allChannels.filter((ch) => {
+    const list = allChannels.filter((ch) => {
       const radio = isRadioChannel(ch);
 
       if (mediaTab === 'tv' && radio) return false;
@@ -358,6 +385,17 @@ export default function App() {
         if (!matchesFilter) return false;
       }
 
+      if (countryFilter === 'Indonesia' && ch.country.toLowerCase() !== 'indonesia') {
+        return false;
+      }
+      if (countryFilter === 'Internasional' && ch.country.toLowerCase() === 'indonesia') {
+        return false;
+      }
+
+      if (eraFilter !== 'Semua' && getChannelEra(ch) !== eraFilter) {
+        return false;
+      }
+
       if (!q) return true;
       return (
         ch.name.toLowerCase().includes(q) ||
@@ -369,7 +407,53 @@ export default function App() {
         ch.language.toLowerCase().includes(q)
       );
     });
-  }, [allChannels, mediaTab, activeFilter, radioRegion, favorites, searchQuery]);
+
+    if (sortBy === 'default') return list;
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name-asc') {
+        return a.name.localeCompare(b.name, 'id');
+      }
+      if (sortBy === 'name-desc') {
+        return b.name.localeCompare(a.name, 'id');
+      }
+      if (sortBy === 'number-asc') {
+        return (Number(a.number) || 9999) - (Number(b.number) || 9999);
+      }
+      if (sortBy === 'quality-desc') {
+        return getQualityRank(b.quality) - getQualityRank(a.quality) || a.name.localeCompare(b.name, 'id');
+      }
+      if (sortBy === 'viewers-desc') {
+        return (perChannel[b.id] || 0) - (perChannel[a.id] || 0) || a.name.localeCompare(b.name, 'id');
+      }
+      if (sortBy === 'online-first') {
+        const rank = (id: string) =>
+          streamStatuses[id] === 'online' ? 0 : streamStatuses[id] === 'offline' ? 2 : 1;
+        return rank(a.id) - rank(b.id) || a.name.localeCompare(b.name, 'id');
+      }
+      if (sortBy === 'era-new') {
+        const eraRank = (ch: Channel) => (getChannelEra(ch) === 'baru' ? 0 : 1);
+        return eraRank(a) - eraRank(b) || a.name.localeCompare(b.name, 'id');
+      }
+      if (sortBy === 'era-classic') {
+        const eraRank = (ch: Channel) => (getChannelEra(ch) === 'lama' ? 0 : 1);
+        return eraRank(a) - eraRank(b) || a.name.localeCompare(b.name, 'id');
+      }
+      return 0;
+    });
+  }, [
+    allChannels,
+    mediaTab,
+    activeFilter,
+    radioRegion,
+    countryFilter,
+    eraFilter,
+    sortBy,
+    favorites,
+    searchQuery,
+    perChannel,
+    streamStatuses,
+  ]);
 
   const sidebarChannels = useMemo(() => {
     const q = sidebarQuery.trim().toLowerCase();
@@ -783,17 +867,65 @@ export default function App() {
                 </div>
               )}
 
-              <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
-                <h2 id="katalog-heading" className="font-medium text-slate-300">
-                  {mediaTab === 'radio'
-                    ? `Siaran Radio${radioRegion !== 'Semua' ? ` · ${radioRegion}` : ''}`
-                    : mediaTab === 'tv'
-                      ? `Saluran TV${activeFilter !== 'Semua' ? ` · ${activeFilter}` : ''}`
-                      : activeFilter !== 'Semua'
-                        ? activeFilter
-                        : 'Semua Saluran TV & Radio'}
-                </h2>
-                <span className="tabular-nums">{filteredChannels.length} saluran</span>
+              <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <h2 id="katalog-heading" className="font-medium text-slate-300">
+                    {mediaTab === 'radio'
+                      ? `Siaran Radio${radioRegion !== 'Semua' ? ` · ${radioRegion}` : ''}`
+                      : mediaTab === 'tv'
+                        ? `Saluran TV${activeFilter !== 'Semua' ? ` · ${activeFilter}` : ''}`
+                        : activeFilter !== 'Semua'
+                          ? activeFilter
+                          : 'Semua Saluran TV & Radio'}
+                  </h2>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{filteredChannels.length} saluran</span>
+                </div>
+
+                {/* Criteria Filter & Multi-Sort Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter wilayah saluran"
+                    value={countryFilter}
+                    onChange={(e) => setCountryFilter(e.target.value as CountryCriterion)}
+                    className="h-8 rounded-lg border border-white/10 bg-[#13151C] px-2.5 text-xs font-medium text-slate-200 focus:border-[#EF233C] focus:outline-none"
+                  >
+                    <option value="Semua">Semua Wilayah</option>
+                    <option value="Indonesia">Indonesia</option>
+                    <option value="Internasional">Internasional</option>
+                  </select>
+
+                  <select
+                    aria-label="Filter era tayangan atau film"
+                    value={eraFilter}
+                    onChange={(e) => setEraFilter(e.target.value as EraCriterion)}
+                    className="h-8 rounded-lg border border-white/10 bg-[#13151C] px-2.5 text-xs font-medium text-slate-200 focus:border-[#EF233C] focus:outline-none"
+                  >
+                    <option value="Semua">Semua Era</option>
+                    <option value="baru">Baru / Modern</option>
+                    <option value="lama">Lama / Klasik</option>
+                  </select>
+
+                  <div className="relative flex items-center">
+                    <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <select
+                      aria-label="Urutkan saluran berdasarkan kriteria"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortCriterion)}
+                      className="h-8 rounded-lg border border-white/10 bg-[#13151C] pl-8 pr-3 text-xs font-medium text-slate-200 focus:border-[#EF233C] focus:outline-none"
+                    >
+                      <option value="default">Urutan Default</option>
+                      <option value="name-asc">Nama (A–Z)</option>
+                      <option value="name-desc">Nama (Z–A)</option>
+                      <option value="number-asc">Nomor Saluran</option>
+                      <option value="quality-desc">Kualitas Tertinggi</option>
+                      <option value="viewers-desc">Penonton Terbanyak</option>
+                      <option value="online-first">Status Online Dulu</option>
+                      <option value="era-new">Terbaru / Modern Dulu</option>
+                      <option value="era-classic">Klasik / Film Lama Dulu</option>
+                    </select>
+                  </div>
+                </div>
               </div>
 
               {/* Clean Channel Grid */}
@@ -812,6 +944,9 @@ export default function App() {
                       setMediaTab('semua');
                       setActiveFilter('Semua');
                       setRadioRegion('Semua');
+                      setCountryFilter('Semua');
+                      setEraFilter('Semua');
+                      setSortBy('default');
                       setSearchQuery('');
                     }}
                     className="mt-4 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/15"
