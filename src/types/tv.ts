@@ -1,7 +1,6 @@
 export type ChannelCategory =
   | 'Semua'
   | 'TV Kabel'
-  | 'Malaysia & SG'
   | 'Radio'
   | 'Film & Box Office'
   | 'Nasional'

@@ -9,6 +9,7 @@ import {
   Tv,
   X,
 } from 'lucide-react';
+import { AdhanNotifier } from './components/AdhanNotifier';
 import { ChannelCard } from './components/ChannelCard';
 import { LeagueScheduleSection } from './components/LeagueScheduleSection';
 import { LiveTVPlayer } from './components/LiveTVPlayer';
@@ -30,7 +31,6 @@ const TV_CATEGORIES: FilterTab[] = [
   'Semua',
   'Nasional',
   'TV Kabel',
-  'Malaysia & SG',
   'Olahraga',
   'Film & Box Office',
   'Dokumenter & Alam',
@@ -46,7 +46,6 @@ const ALL_CATEGORIES: FilterTab[] = [
   'Semua',
   'Nasional',
   'TV Kabel',
-  'Malaysia & SG',
   'Olahraga',
   'Film & Box Office',
   'Dokumenter & Alam',
@@ -403,13 +402,6 @@ export default function App() {
               className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
             >
               Jadwal Bola
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog('tv', 'Malaysia & SG')}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-            >
-              Malaysia &amp; SG
             </button>
             <button
               type="button"
@@ -841,6 +833,7 @@ export default function App() {
         </div>
       </nav>
 
+      <AdhanNotifier />
       <OfflineIndicator />
     </div>
   );

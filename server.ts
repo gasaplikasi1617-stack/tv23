@@ -16,7 +16,6 @@ interface ParsedChannel {
   name: string;
   category:
     | 'TV Kabel'
-    | 'Malaysia & SG'
     | 'Radio'
     | 'Film & Box Office'
     | 'Nasional'
@@ -206,9 +205,6 @@ function mapCategory(
   ) {
     return 'TV Kabel';
   }
-  if (defaultCountry === 'Malaysia' || defaultCountry === 'Singapura') {
-    return 'Malaysia & SG';
-  }
   if (
     hay.includes('series') ||
     hay.includes('entertain') ||
@@ -355,14 +351,8 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
   }
 
   try {
-    const [idRes, myRes, sgRes, moviesRes, docRes, kidsRes, sportsRes] = await Promise.all([
+    const [idRes, moviesRes, docRes, kidsRes, sportsRes] = await Promise.all([
       fetch('https://iptv-org.github.io/iptv/countries/id.m3u', {
-        signal: AbortSignal.timeout(7000),
-      }),
-      fetch('https://iptv-org.github.io/iptv/countries/my.m3u', {
-        signal: AbortSignal.timeout(7000),
-      }),
-      fetch('https://iptv-org.github.io/iptv/countries/sg.m3u', {
         signal: AbortSignal.timeout(7000),
       }),
       fetch('https://iptv-org.github.io/iptv/categories/movies.m3u', {
@@ -380,8 +370,6 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
     ]);
 
     const idText = idRes.ok ? await idRes.text() : '';
-    const myText = myRes.ok ? await myRes.text() : '';
-    const sgText = sgRes.ok ? await sgRes.text() : '';
     const moviesText = moviesRes.ok ? await moviesRes.text() : '';
     const docText = docRes.ok ? await docRes.text() : '';
     const kidsText = kidsRes.ok ? await kidsRes.text() : '';
@@ -395,27 +383,11 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       limit: 60,
     });
 
-    const myChannels = parseM3U(myText, {
-      country: 'Malaysia',
-      language: 'Melayu/EN',
-      source: 'iptv-org',
-      startIndex: 160 + idChannels.length,
-      limit: 15,
-    });
-
-    const sgChannels = parseM3U(sgText, {
-      country: 'Singapura',
-      language: 'English/ZH',
-      source: 'iptv-org',
-      startIndex: 160 + idChannels.length + myChannels.length,
-      limit: 15,
-    });
-
     const movieChannels = parseM3U(moviesText, {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 160 + idChannels.length + myChannels.length + sgChannels.length,
+      startIndex: 160 + idChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -423,8 +395,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex:
-        160 + idChannels.length + myChannels.length + sgChannels.length + movieChannels.length,
+      startIndex: 160 + idChannels.length + movieChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -435,8 +406,6 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       startIndex:
         160 +
         idChannels.length +
-        myChannels.length +
-        sgChannels.length +
         movieChannels.length +
         docChannels.length,
       limit: 25,
@@ -449,8 +418,6 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       startIndex:
         160 +
         idChannels.length +
-        myChannels.length +
-        sgChannels.length +
         movieChannels.length +
         docChannels.length +
         kidsChannels.length,
@@ -489,8 +456,6 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
             const num =
               160 +
               idChannels.length +
-              myChannels.length +
-              sgChannels.length +
               movieChannels.length +
               docChannels.length +
               kidsChannels.length +
@@ -520,8 +485,6 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
 
     const combined = [
       ...idChannels,
-      ...myChannels,
-      ...sgChannels,
       ...movieChannels,
       ...docChannels,
       ...kidsChannels,
@@ -747,6 +710,62 @@ async function startServer() {
       matches,
       fetchedAt: schedulesUpdatedAt || Date.now(),
     });
+  });
+
+  const prayerCache = new Map<string, {
+    city: string;
+    tzLabel: string;
+    dateKey: string;
+    prayers: { name: string; time: string }[];
+    fetchedAt: number;
+  }>();
+
+  app.get('/api/prayer-times', async (req, res) => {
+    const tz = typeof req.query.tz === 'string' ? req.query.tz : 'Asia/Jakarta';
+    const cityInfo =
+      tz === 'Asia/Makassar'
+        ? { city: 'Makassar', tzLabel: 'WITA' }
+        : tz === 'Asia/Jayapura'
+          ? { city: 'Jayapura', tzLabel: 'WIT' }
+          : { city: 'Jakarta', tzLabel: 'WIB' };
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const cacheKey = `${cityInfo.city}:${todayKey}`;
+    const cached = prayerCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < 60 * 60 * 1000) {
+      res.json(cached);
+      return;
+    }
+
+    try {
+      const apiRes = await fetch(
+        `https://api.aladhan.com/v1/timingsByCity?city=${encodeURIComponent(cityInfo.city)}&country=Indonesia&method=20`,
+        { signal: AbortSignal.timeout(7000) }
+      );
+      if (!apiRes.ok) throw new Error('Prayer API error');
+      const json = await apiRes.json();
+      const timings = json?.data?.timings;
+      if (!timings) throw new Error('Invalid timings');
+
+      const cleanTime = (v: unknown) => String(v || '').slice(0, 5);
+      const payload = {
+        city: cityInfo.city,
+        tzLabel: cityInfo.tzLabel,
+        dateKey: todayKey,
+        prayers: [
+          { name: 'Subuh', time: cleanTime(timings.Fajr) },
+          { name: 'Dzuhur', time: cleanTime(timings.Dhuhr) },
+          { name: 'Ashar', time: cleanTime(timings.Asr) },
+          { name: 'Maghrib', time: cleanTime(timings.Maghrib) },
+          { name: 'Isya', time: cleanTime(timings.Isha) },
+        ].filter((p) => /^\d{2}:\d{2}$/.test(p.time)),
+        fetchedAt: Date.now(),
+      };
+      prayerCache.set(cacheKey, payload);
+      res.json(payload);
+    } catch {
+      res.status(502).json({ error: 'Jadwal adzan belum tersedia' });
+    }
   });
 
   app.post('/api/playlist', async (req, res) => {
