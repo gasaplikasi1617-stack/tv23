@@ -1,0 +1,6 @@
+{
+  "name": "BitTV",
+  "description": "Aplikasi PWA nonton siaran TV lokal, olahraga, berita, dan saluran internasional gratis secara langsung tanpa registrasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

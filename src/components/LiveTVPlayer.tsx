@@ -1,0 +1,519 @@
+import React, { useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Moon,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RefreshCw,
+  Server,
+  Tv,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { Channel, StreamMode } from '../types/tv';
+
+interface LiveTVPlayerProps {
+  channel: Channel;
+  streamMode: StreamMode;
+  onChangeStreamMode: (mode: StreamMode) => void;
+  onPrevChannel: () => void;
+  onNextChannel: () => void;
+}
+
+type PlayerStatus = 'loading' | 'playing' | 'paused' | 'error';
+
+interface QualityOption {
+  index: number;
+  label: string;
+}
+
+export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
+  channel,
+  streamMode,
+  onChangeStreamMode,
+  onPrevChannel,
+  onNextChannel,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const autoRetriedProxyRef = useRef(false);
+
+  const [status, setStatus] = useState<PlayerStatus>('loading');
+  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(0.9);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [qualities, setQualities] = useState<QualityOption[]>([]);
+  const [selectedQuality, setSelectedQuality] = useState<number>(-1);
+  const [sleepMinutes, setSleepMinutes] = useState<number>(0);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
+  const [showControls, setShowControls] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const effectiveMode: StreamMode =
+    streamMode === 'proxy' || channel.preferProxy ? 'proxy' : 'direct';
+
+  const buildPlaybackUrl = (rawUrl: string, mode: StreamMode): string => {
+    if (mode === 'direct') return rawUrl;
+    const params = new URLSearchParams({ url: rawUrl });
+    if (channel.referrer) params.set('ref', channel.referrer);
+    if (channel.userAgent) params.set('ua', channel.userAgent);
+    return `/api/hls-proxy?${params.toString()}`;
+  };
+
+  useEffect(() => {
+    autoRetriedProxyRef.current = false;
+  }, [channel.id]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    setStatus('loading');
+    setErrorMessage('');
+    setQualities([]);
+    setSelectedQuality(-1);
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    const playbackUrl = buildPlaybackUrl(channel.streamUrl, effectiveMode);
+    let cancelled = false;
+
+    const tryNativePlayback = () => {
+      video.src = playbackUrl;
+      video
+        .play()
+        .then(() => {
+          if (!cancelled) setStatus('playing');
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setStatus('paused');
+          }
+        });
+    };
+
+    if (Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: true,
+        backBufferLength: 30,
+        maxBufferLength: 20,
+      });
+      hlsRef.current = hls;
+
+      hls.loadSource(playbackUrl);
+      hls.attachMedia(video);
+
+      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+        if (cancelled) return;
+        const levelOpts: QualityOption[] = data.levels.map((lvl, idx) => ({
+          index: idx,
+          label: lvl.height ? `${lvl.height}p` : `Stream ${idx + 1}`,
+        }));
+        setQualities(levelOpts);
+
+        video
+          .play()
+          .then(() => {
+            if (!cancelled) setStatus('playing');
+          })
+          .catch(() => {
+            if (!cancelled) setStatus('paused');
+          });
+      });
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (cancelled) return;
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+            return;
+          }
+          if (effectiveMode === 'direct' && !autoRetriedProxyRef.current) {
+            autoRetriedProxyRef.current = true;
+            onChangeStreamMode('proxy');
+            return;
+          }
+          setStatus('error');
+          setErrorMessage(
+            'Siaran sedang offline, dibatasi wilayah, atau server sumber tidak merespons.'
+          );
+          hls.destroy();
+        }
+      });
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      tryNativePlayback();
+    } else {
+      setStatus('error');
+      setErrorMessage('Browser Anda tidak mendukung pemutaran siaran HLS.');
+    }
+
+    return () => {
+      cancelled = true;
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [channel.id, channel.streamUrl, effectiveMode, reloadKey]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = isMuted;
+    video.volume = volume;
+  }, [isMuted, volume]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (sleepMinutes <= 0) {
+      setSleepRemainingSec(0);
+      return;
+    }
+    setSleepRemainingSec(sleepMinutes * 60);
+    const interval = window.setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          videoRef.current?.pause();
+          setStatus('paused');
+          setSleepMinutes(0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [sleepMinutes]);
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video
+        .play()
+        .then(() => setStatus('playing'))
+        .catch(() => {});
+    } else {
+      video.pause();
+      setStatus('paused');
+    }
+  };
+
+  const handleQualityChange = (levelIndex: number) => {
+    setSelectedQuality(levelIndex);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = levelIndex;
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    const el = containerRef.current;
+    if (!el) return;
+    try {
+      if (!document.fullscreenElement) {
+        await el.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial on restricted embeds
+    }
+  };
+
+  const togglePiP = async () => {
+    const video = videoRef.current;
+    if (!video || !document.pictureInPictureEnabled) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else {
+        await video.requestPictureInPicture();
+      }
+    } catch {
+      // Ignore PiP rejection
+    }
+  };
+
+  const cycleSleepTimer = () => {
+    const steps = [0, 15, 30, 60];
+    const nextIdx = (steps.indexOf(sleepMinutes) + 1) % steps.length;
+    setSleepMinutes(steps[nextIdx]);
+  };
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={() => setShowControls(true)}
+      onTouchStart={() => setShowControls(true)}
+      className="group relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-[#050608] shadow-2xl"
+    >
+      <video
+        ref={videoRef}
+        playsInline
+        onClick={togglePlay}
+        onPlaying={() => setStatus('playing')}
+        onPause={() => {
+          if (status !== 'error') setStatus('paused');
+        }}
+        onWaiting={() => {
+          if (status === 'playing') setStatus('loading');
+        }}
+        className="h-full w-full cursor-pointer object-contain bg-black"
+      />
+
+      {/* Top Overlay Scrim: Active Channel Identity & Real Streaming Status */}
+      <div
+        className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-4 bg-gradient-to-b from-black/85 via-black/40 to-transparent px-4 py-3.5 transition-opacity duration-200 ${
+          showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div className="min-w-0 flex items-center gap-3">
+          <span
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-semibold text-white"
+            style={{ backgroundColor: channel.accentColor }}
+          >
+            {channel.monogram}
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                CH {channel.number}
+              </span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span className="truncate font-display text-sm font-semibold text-white sm:text-base">
+                {channel.name}
+              </span>
+            </div>
+            <p className="truncate text-xs text-slate-300">{channel.currentProgram}</p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3 text-xs font-medium">
+          {status === 'playing' && (
+            <span className="inline-flex items-center gap-1.5 text-white">
+              <span className="h-2 w-2 rounded-full bg-[#EF233C] animate-pulse" />
+              LIVE
+            </span>
+          )}
+          {sleepRemainingSec > 0 && (
+            <span className="font-mono text-slate-300 tabular-nums">
+              {formatTimer(sleepRemainingSec)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Center Status Overlays (Buffering / Paused / Error) */}
+      {status === 'loading' && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/45">
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-[#EF233C]" />
+          <p className="mt-3 text-xs font-medium text-slate-200">
+            Menghubungkan ke siaran {channel.name}...
+          </p>
+        </div>
+      )}
+
+      {status === 'paused' && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30">
+          <button
+            type="button"
+            onClick={togglePlay}
+            className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#EF233C] text-white shadow-xl transition-transform hover:scale-105 active:scale-95"
+            aria-label="Putar siaran"
+          >
+            <Play className="h-6 w-6 translate-x-0.5 fill-current" />
+          </button>
+        </div>
+      )}
+
+      {status === 'error' && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0D0F15]/95 p-6 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-slate-300">
+            <Tv className="h-6 w-6" />
+          </div>
+          <h3 className="mt-3 font-display text-base font-semibold text-white">
+            Siaran Tidak Tersedia Saat Ini
+          </h3>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-400">
+            {errorMessage}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onChangeStreamMode(effectiveMode === 'direct' ? 'proxy' : 'direct');
+                setReloadKey((k) => k + 1);
+              }}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+            >
+              <Server className="h-4 w-4" />
+              {effectiveMode === 'direct' ? 'Coba Mode Proxy' : 'Coba Mode Langsung'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/10"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Muat Ulang
+            </button>
+            <button
+              type="button"
+              onClick={onNextChannel}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#EF233C] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#D91E36]"
+            >
+              Saluran Berikutnya
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Broadcast Control Bar */}
+      <div
+        className={`absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 py-2.5 transition-opacity duration-200 sm:px-4 ${
+          showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div className="flex items-center gap-1 sm:gap-2">
+          <button
+            type="button"
+            onClick={togglePlay}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-white hover:bg-white/10"
+            aria-label={status === 'playing' ? 'Jeda siaran' : 'Putar siaran'}
+          >
+            {status === 'playing' ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onPrevChannel}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+            aria-label="Saluran sebelumnya"
+            title="Saluran sebelumnya"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onNextChannel}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+            aria-label="Saluran berikutnya"
+            title="Saluran berikutnya"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsMuted((m) => !m)}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+              aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+            >
+              {isMuted || volume === 0 ? (
+                <VolumeX className="h-5 w-5" />
+              ) : (
+                <Volume2 className="h-5 w-5" />
+              )}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={isMuted ? 0 : volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setVolume(v);
+                if (v > 0 && isMuted) setIsMuted(false);
+              }}
+              aria-label="Volume suara"
+              className="hidden w-20 accent-[#EF233C] sm:block"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 sm:gap-2">
+          {qualities.length > 1 && (
+            <select
+              value={selectedQuality}
+              onChange={(e) => handleQualityChange(Number(e.target.value))}
+              aria-label="Pilih resolusi siaran"
+              className="min-h-[36px] rounded-lg border border-white/15 bg-black/60 px-2 py-1 font-mono text-xs text-slate-200 outline-none focus:border-[#EF233C]"
+            >
+              <option value={-1}>Auto</option>
+              {qualities.map((q) => (
+                <option key={q.index} value={q.index}>
+                  {q.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={cycleSleepTimer}
+            title="Timer mati otomatis"
+            aria-label="Atur timer mati otomatis"
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors hover:bg-white/10 ${
+              sleepMinutes > 0 ? 'text-[#EF233C]' : 'text-slate-300'
+            }`}
+          >
+            <Moon className="h-4 w-4" />
+            <span className="hidden font-mono sm:inline">
+              {sleepMinutes > 0 ? `${sleepMinutes}m` : 'Timer'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={togglePiP}
+            title="Picture in Picture"
+            aria-label="Aktifkan Picture in Picture"
+            className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:flex"
+          >
+            <PictureInPicture2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+            aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+          >
+            {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

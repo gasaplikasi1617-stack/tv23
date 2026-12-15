@@ -1,0 +1,49 @@
+export type ChannelCategory =
+  | 'Semua'
+  | 'Nasional'
+  | 'Olahraga'
+  | 'Berita'
+  | 'Hiburan'
+  | 'Internasional'
+  | 'Daerah & Religi';
+
+export type StreamMode = 'direct' | 'proxy';
+
+export interface Channel {
+  id: string;
+  number: string;
+  name: string;
+  category: Exclude<ChannelCategory, 'Semua'>;
+  country: string;
+  language: string;
+  quality: string;
+  streamUrl: string;
+  fallbackUrl?: string;
+  referrer?: string;
+  userAgent?: string;
+  preferProxy?: boolean;
+  currentProgram: string;
+  nextProgram: string;
+  scheduleTime: string;
+  accentColor: string;
+  monogram: string;
+  source: 'curated' | 'iptv-org' | 'custom';
+}
+
+export interface FeaturedHighlight {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: Exclude<ChannelCategory, 'Semua'>;
+  channelId: string;
+  imageUrl: string;
+  scheduleLabel: string;
+}
+
+export interface CustomPlaylistSource {
+  id: string;
+  name: string;
+  url: string;
+  channelCount: number;
+  addedAt: string;
+}

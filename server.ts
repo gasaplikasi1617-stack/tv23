@@ -1,0 +1,474 @@
+import express from 'express';
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+interface ParsedChannel {
+  id: string;
+  number: string;
+  name: string;
+  category:
+    | 'Nasional'
+    | 'Olahraga'
+    | 'Berita'
+    | 'Hiburan'
+    | 'Internasional'
+    | 'Daerah & Religi';
+  country: string;
+  language: string;
+  quality: string;
+  streamUrl: string;
+  referrer?: string;
+  userAgent?: string;
+  preferProxy?: boolean;
+  currentProgram: string;
+  nextProgram: string;
+  scheduleTime: string;
+  accentColor: string;
+  monogram: string;
+  source: 'iptv-org' | 'custom';
+}
+
+const ACCENT_PALETTE = [
+  '#DC2626',
+  '#2563EB',
+  '#0D9488',
+  '#D97706',
+  '#0284C7',
+  '#059669',
+  '#BE123C',
+  '#4F46E5',
+];
+
+function isPrivateOrBlockedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === 'localhost' ||
+    lower === '0.0.0.0' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipVersion = net.isIP(lower);
+  if (ipVersion === 4) {
+    const parts = lower.split('.').map(Number);
+    if (parts[0] === 10) return true;
+    if (parts[0] === 127) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 0) return true;
+  }
+  if (ipVersion === 6) {
+    if (lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateExternalUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname || isPrivateOrBlockedHost(parsed.hostname)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function mapCategory(
+  groupTitle: string,
+  name: string,
+  defaultCountry: string
+): ParsedChannel['category'] {
+  const hay = `${groupTitle} ${name}`.toLowerCase();
+  if (
+    hay.includes('sport') ||
+    hay.includes('bola') ||
+    hay.includes('soccer') ||
+    hay.includes('fifa') ||
+    hay.includes('motor') ||
+    hay.includes('racing') ||
+    hay.includes('golf')
+  ) {
+    return 'Olahraga';
+  }
+  if (
+    hay.includes('news') ||
+    hay.includes('berita') ||
+    hay.includes('business') ||
+    hay.includes('cnn') ||
+    hay.includes('cnbc') ||
+    hay.includes('metro') ||
+    hay.includes('kompas')
+  ) {
+    return 'Berita';
+  }
+  if (
+    hay.includes('relig') ||
+    hay.includes('dakwah') ||
+    hay.includes('islam') ||
+    hay.includes('tvri ') ||
+    hay.includes('kupang') ||
+    hay.includes('jogja') ||
+    hay.includes('bandung') ||
+    hay.includes('balikpapan') ||
+    hay.includes('banjar') ||
+    hay.includes('banten') ||
+    hay.includes('padang') ||
+    hay.includes('aceh') ||
+    hay.includes('bali')
+  ) {
+    return 'Daerah & Religi';
+  }
+  if (
+    hay.includes('movie') ||
+    hay.includes('series') ||
+    hay.includes('entertain') ||
+    hay.includes('music') ||
+    hay.includes('kids') ||
+    hay.includes('anim') ||
+    hay.includes('trans') ||
+    hay.includes('gtv')
+  ) {
+    return 'Hiburan';
+  }
+  if (defaultCountry !== 'Indonesia') {
+    return 'Internasional';
+  }
+  return 'Nasional';
+}
+
+function makeMonogram(name: string): string {
+  const cleaned = name.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'TV';
+  if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
+  return words
+    .slice(0, 3)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
+}
+
+function parseM3U(
+  content: string,
+  options: {
+    country: string;
+    language: string;
+    source: 'iptv-org' | 'custom';
+    startIndex: number;
+    limit?: number;
+  }
+): ParsedChannel[] {
+  const lines = content.split(/\r?\n/);
+  const results: ParsedChannel[] = [];
+  let currentMeta: {
+    rawName: string;
+    group: string;
+    referrer?: string;
+    userAgent?: string;
+  } | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    if (line.startsWith('#EXTINF:')) {
+      const commaIdx = line.lastIndexOf(',');
+      const rawName = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : 'Saluran TV';
+      const groupMatch = line.match(/group-title="([^"]*)"/i);
+      const refMatch = line.match(/http-referrer="([^"]*)"/i);
+      const uaMatch = line.match(/http-user-agent="([^"]*)"/i);
+      currentMeta = {
+        rawName,
+        group: groupMatch ? groupMatch[1] : '',
+        referrer: refMatch ? refMatch[1] : undefined,
+        userAgent: uaMatch ? uaMatch[1] : undefined,
+      };
+    } else if (line.startsWith('#EXTVLCOPT:') && currentMeta) {
+      if (line.includes('http-referrer=')) {
+        currentMeta.referrer = line.split('http-referrer=')[1]?.trim();
+      } else if (line.includes('http-user-agent=')) {
+        currentMeta.userAgent = line.split('http-user-agent=')[1]?.trim();
+      }
+    } else if (!line.startsWith('#') && currentMeta) {
+      const validUrl = validateExternalUrl(line);
+      if (validUrl && (line.includes('.m3u8') || line.includes('/play/') || line.includes('.mp4'))) {
+        // Skip clearly geo-blocked entries unless from custom user playlist
+        const isGeoBlocked = /\[Geo-blocked\]/i.test(currentMeta.rawName);
+        if (options.source === 'custom' || !isGeoBlocked) {
+          const qualityMatch = currentMeta.rawName.match(/\((1080p|720p|480p|360p|4K)\)/i);
+          const quality = qualityMatch ? qualityMatch[1].toUpperCase() : 'HD';
+          const cleanName = currentMeta.rawName
+            .replace(/\(1080p\)|\(720p\)|\(480p\)|\(360p\)|\(4K\)|\[Not 24\/7\]|\[Geo-blocked\]/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+          const idx = options.startIndex + results.length;
+          const category = mapCategory(currentMeta.group, cleanName, options.country);
+          results.push({
+            id: `${options.source}-${idx}-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`,
+            number: String(idx).padStart(2, '0'),
+            name: cleanName || 'Saluran TV',
+            category,
+            country: options.country,
+            language: options.language,
+            quality,
+            streamUrl: line,
+            referrer: currentMeta.referrer,
+            userAgent: currentMeta.userAgent,
+            preferProxy: line.startsWith('http://') || Boolean(currentMeta.referrer),
+            currentProgram:
+              category === 'Olahraga'
+                ? 'Siaran Langsung Olahraga'
+                : category === 'Berita'
+                  ? 'Laporan Berita Terkini'
+                  : 'Siaran Langsung 24 Jam',
+            nextProgram: 'Program Pilihan Berikutnya',
+            scheduleTime: /\[Not 24\/7\]/i.test(currentMeta.rawName) ? 'Terjadwal' : '24 Jam',
+            accentColor: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
+            monogram: makeMonogram(cleanName),
+            source: options.source,
+          });
+          if (options.limit && results.length >= options.limit) {
+            break;
+          }
+        }
+      }
+      currentMeta = null;
+    }
+  }
+
+  return results;
+}
+
+let cachedIptvChannels: ParsedChannel[] = [];
+let cacheUpdatedAt = 0;
+const CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
+  if (cachedIptvChannels.length > 0 && Date.now() - cacheUpdatedAt < CACHE_TTL_MS) {
+    return cachedIptvChannels;
+  }
+
+  try {
+    const [idRes, sportsRes] = await Promise.all([
+      fetch('https://iptv-org.github.io/iptv/countries/id.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+      fetch('https://iptv-org.github.io/iptv/categories/sports.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+    ]);
+
+    const idText = idRes.ok ? await idRes.text() : '';
+    const sportsText = sportsRes.ok ? await sportsRes.text() : '';
+
+    const idChannels = parseM3U(idText, {
+      country: 'Indonesia',
+      language: 'Indonesia',
+      source: 'iptv-org',
+      startIndex: 21,
+      limit: 55,
+    });
+
+    const sportsChannels = parseM3U(sportsText, {
+      country: 'Internasional',
+      language: 'English',
+      source: 'iptv-org',
+      startIndex: 21 + idChannels.length,
+      limit: 25,
+    }).filter((ch) => ch.streamUrl.startsWith('https://'));
+
+    const combined = [...idChannels, ...sportsChannels];
+    if (combined.length > 0) {
+      cachedIptvChannels = combined;
+      cacheUpdatedAt = Date.now();
+    }
+    return combined;
+  } catch {
+    return cachedIptvChannels;
+  }
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, service: 'bittv-server' });
+  });
+
+  app.get('/api/channels', async (_req, res) => {
+    const channels = await fetchIptvOrgDirectory();
+    res.json({
+      channels,
+      fetchedAt: cacheUpdatedAt || Date.now(),
+    });
+  });
+
+  app.post('/api/playlist', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const rawContent = typeof req.body?.content === 'string' ? req.body.content : '';
+
+    try {
+      let text = rawContent;
+      if (!text && rawUrl) {
+        const valid = validateExternalUrl(rawUrl);
+        if (!valid) {
+          res.status(400).json({ error: 'URL playlist M3U tidak valid atau tidak diizinkan.' });
+          return;
+        }
+        const upstream = await fetch(valid.toString(), {
+          signal: AbortSignal.timeout(10000),
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; BitTV-PWA/1.0)',
+          },
+        });
+        if (!upstream.ok) {
+          res.status(502).json({ error: `Gagal mengunduh playlist (HTTP ${upstream.status}).` });
+          return;
+        }
+        text = await upstream.text();
+      }
+
+      if (!text || (!text.includes('#EXTINF') && !text.includes('.m3u8'))) {
+        res.status(400).json({ error: 'Format file atau tautan bukan playlist M3U yang valid.' });
+        return;
+      }
+
+      const channels = parseM3U(text, {
+        country: 'Custom',
+        language: 'Multi',
+        source: 'custom',
+        startIndex: 101,
+        limit: 120,
+      });
+
+      res.json({ channels });
+    } catch {
+      res.status(500).json({ error: 'Terjadi kesalahan saat memproses playlist M3U.' });
+    }
+  });
+
+  app.get('/api/hls-proxy', async (req, res) => {
+    const target = typeof req.query.url === 'string' ? req.query.url : '';
+    const ref = typeof req.query.ref === 'string' ? req.query.ref : '';
+    const ua = typeof req.query.ua === 'string' ? req.query.ua : '';
+
+    const valid = validateExternalUrl(target);
+    if (!valid) {
+      res.status(400).send('Invalid stream URL');
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent':
+          ua ||
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      };
+      if (ref && validateExternalUrl(ref)) {
+        headers['Referer'] = ref;
+      }
+
+      const upstream = await fetch(valid.toString(), {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
+
+      if (!upstream.ok) {
+        res.status(upstream.status).send('Upstream stream unavailable');
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-cache');
+
+      const isManifest =
+        contentType.includes('mpegurl') ||
+        contentType.includes('m3u8') ||
+        valid.pathname.toLowerCase().endsWith('.m3u8');
+
+      if (isManifest) {
+        const bodyText = await upstream.text();
+        const baseUrl = upstream.url || valid.toString();
+        const extraParams = `${ref ? `&ref=${encodeURIComponent(ref)}` : ''}${ua ? `&ua=${encodeURIComponent(ua)}` : ''}`;
+
+        const rewritten = bodyText
+          .split(/\r?\n/)
+          .map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return line;
+            if (trimmed.startsWith('#')) {
+              return trimmed.replace(/URI="([^"]+)"/g, (_match, uriValue: string) => {
+                try {
+                  const resolved = new URL(uriValue, baseUrl).toString();
+                  return `URI="/api/hls-proxy?url=${encodeURIComponent(resolved)}${extraParams}"`;
+                } catch {
+                  return `URI="${uriValue}"`;
+                }
+              });
+            }
+            try {
+              const resolved = new URL(trimmed, baseUrl).toString();
+              return `/api/hls-proxy?url=${encodeURIComponent(resolved)}${extraParams}`;
+            } catch {
+              return line;
+            }
+          })
+          .join('\n');
+
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.send(rewritten);
+        return;
+      }
+
+      res.setHeader('Content-Type', contentType);
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      res.send(buffer);
+    } catch {
+      res.status(502).send('Stream proxy timeout or unreachable');
+    }
+  });
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('App build not found');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`BitTV server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
