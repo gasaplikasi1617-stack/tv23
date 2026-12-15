@@ -14,6 +14,7 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Scan,
   Server,
   Subtitles,
   Sun,
@@ -117,6 +118,14 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
   const [showControls, setShowControls] = useState(true);
   const [showChannelDrawer, setShowChannelDrawer] = useState(false);
+  const [videoFit, setVideoFit] = useState<'cover' | 'contain'>(() => {
+    try {
+      const saved = localStorage.getItem('bittv_video_fit_v1');
+      return saved === 'contain' ? 'contain' : 'cover';
+    } catch {
+      return 'cover';
+    }
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [clockText, setClockText] = useState<string>(() =>
     new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
@@ -157,6 +166,14 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       // Ignore storage error
     }
   }, [backgroundAudio]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('bittv_video_fit_v1', videoFit);
+    } catch {
+      // Ignore storage error
+    }
+  }, [videoFit]);
 
   useEffect(() => {
     if (!isScreenOff) return;
@@ -445,6 +462,11 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       if (!document.fullscreenElement) {
         setShowChannelDrawer(false);
         onToggleFullscreen(false);
+        try {
+          screen.orientation?.unlock?.();
+        } catch {
+          // Ignore orientation unlock errors
+        }
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -702,14 +724,28 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 
   const enterFullscreen = async () => {
     onToggleFullscreen(true);
-    const el = containerRef.current;
+    const el = containerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
     if (!el) return;
     try {
-      if (!document.fullscreenElement && el.requestFullscreen) {
-        await el.requestFullscreen();
+      if (!document.fullscreenElement) {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
       }
     } catch {
       // In-viewport fixed fullscreen overlay remains active when native API is restricted
+    }
+    if (!isRadio) {
+      try {
+        const orientation = screen.orientation as
+          | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
+          | undefined;
+        await orientation?.lock?.('landscape');
+      } catch {
+        // Orientation lock is not supported on all browsers (e.g. iOS Safari)
+      }
     }
   };
 
@@ -721,6 +757,11 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       }
     } catch {
       // Ignore exit fullscreen error
+    }
+    try {
+      screen.orientation?.unlock?.();
+    } catch {
+      // Ignore orientation unlock error
     }
   };
 
@@ -766,8 +807,8 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       onTouchStart={scheduleHideControls}
       className={
         isFullscreen
-          ? 'group fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-black'
-          : 'group relative aspect-video w-full max-h-[78vh] overflow-hidden bg-black'
+          ? 'group fixed inset-0 z-50 h-dvh w-full overflow-hidden bg-black'
+          : 'group relative aspect-video w-full max-h-[88dvh] overflow-hidden bg-black lg:max-h-[78vh]'
       }
     >
       {/* Video Element (Active for TV Channels) */}
@@ -784,9 +825,9 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         onWaiting={() => {
           if (status === 'playing') setStatus('loading');
         }}
-        className={`h-full w-full cursor-pointer bg-black object-contain ${
-          isRadio ? 'hidden' : 'block'
-        }`}
+        className={`h-full w-full cursor-pointer bg-black transition-[object-fit] ${
+          videoFit === 'cover' ? 'object-cover' : 'object-contain'
+        } ${isRadio ? 'hidden' : 'block'}`}
       />
 
       {/* Dedicated Audio Element (Active for Radio Stations — natively plays with phone screen locked) */}
@@ -1022,15 +1063,15 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 
       {/* Bottom Broadcast Control Bar */}
       <div
-        className={`absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 py-2.5 transition-opacity duration-200 sm:px-4 ${
+        className={`absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-2 py-2 transition-opacity duration-200 sm:gap-2 sm:px-4 sm:py-2.5 ${
           showControls || status !== 'playing' || isRadio ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        <div className="flex items-center gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
           <button
             type="button"
             onClick={togglePlay}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-white hover:bg-white/10"
+            className="flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg text-white hover:bg-white/10 sm:min-w-[44px]"
             aria-label={status === 'playing' ? 'Jeda siaran' : 'Putar siaran'}
           >
             {status === 'playing' ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
@@ -1039,7 +1080,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           <button
             type="button"
             onClick={onPrevChannel}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:min-w-[44px]"
             aria-label="Saluran sebelumnya"
             title="Saluran sebelumnya"
           >
@@ -1049,7 +1090,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           <button
             type="button"
             onClick={onNextChannel}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:min-w-[44px]"
             aria-label="Saluran berikutnya"
             title="Saluran berikutnya"
           >
@@ -1060,7 +1101,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             <button
               type="button"
               onClick={() => setIsMuted((m) => !m)}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+              className="flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:min-w-[44px]"
               aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
             >
               {isMuted || volume === 0 ? (
@@ -1295,7 +1336,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             onClick={() => setBackgroundAudio((b) => !b)}
             title="Putar audio di latar saat layar terkunci / pindah aplikasi"
             aria-label="Mode audio latar belakang"
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors hover:bg-white/10 ${
+            className={`inline-flex min-h-[44px] min-w-[36px] items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-medium transition-colors hover:bg-white/10 sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0 ${
               backgroundAudio ? 'text-emerald-400' : 'text-slate-300'
             }`}
           >
@@ -1309,7 +1350,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             onClick={() => onToggleScreenOff(true)}
             title="Gelapkan layar (audio tetap jalan)"
             aria-label="Gelapkan layar"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+            className="inline-flex min-h-[44px] min-w-[36px] items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-white/10 hover:text-white sm:min-w-[44px] shrink-0"
           >
             <EyeOff className="h-4 w-4" />
           </button>
@@ -1319,7 +1360,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             onClick={cycleSleepTimer}
             title="Timer mati otomatis"
             aria-label="Atur timer mati otomatis"
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors hover:bg-white/10 ${
+            className={`inline-flex min-h-[44px] min-w-[36px] items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-medium transition-colors hover:bg-white/10 sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0 ${
               sleepMinutes > 0 ? 'text-[#EF233C]' : 'text-slate-300'
             }`}
           >
@@ -1332,10 +1373,31 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           {!isRadio && (
             <button
               type="button"
+              onClick={() => setVideoFit((f) => (f === 'cover' ? 'contain' : 'cover'))}
+              title={
+                videoFit === 'cover'
+                  ? 'Mode isi penuh layar aktif (ketuk untuk rasio asli)'
+                  : 'Mode rasio asli aktif (ketuk untuk isi penuh tanpa garis hitam)'
+              }
+              aria-label={videoFit === 'cover' ? 'Ganti ke rasio asli' : 'Isi penuh layar'}
+              className={`inline-flex min-h-[44px] min-w-[36px] items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-semibold transition-colors hover:bg-white/10 sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0 ${
+                videoFit === 'cover' ? 'text-[#EF233C]' : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <Scan className="h-4 w-4" />
+              <span className="hidden sm:inline">
+                {videoFit === 'cover' ? 'Penuh' : 'Asli'}
+              </span>
+            </button>
+          )}
+
+          {!isRadio && (
+            <button
+              type="button"
               onClick={togglePiP}
               title="Picture in Picture"
               aria-label="Aktifkan Picture in Picture"
-              className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:flex"
+              className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:flex shrink-0"
             >
               <PictureInPicture2 className="h-4 w-4" />
             </button>
@@ -1346,7 +1408,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             onClick={toggleFullscreen}
             title={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
             aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white hover:bg-white/10"
+            className="inline-flex min-h-[44px] min-w-[36px] items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-semibold text-white hover:bg-white/10 sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0"
           >
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             <span className="hidden sm:inline">

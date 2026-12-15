@@ -491,7 +491,33 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsPlayerFullscreen(true)}
+                  onClick={async () => {
+                    setIsPlayerFullscreen(true);
+                    const stage = playerSectionRef.current?.firstElementChild as
+                      | (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+                      | null;
+                    if (stage && !document.fullscreenElement) {
+                      try {
+                        if (stage.requestFullscreen) {
+                          await stage.requestFullscreen();
+                        } else if (stage.webkitRequestFullscreen) {
+                          await stage.webkitRequestFullscreen();
+                        }
+                      } catch {
+                        // In-viewport fixed fullscreen overlay remains active
+                      }
+                    }
+                    if (!isRadioChannel(activeChannel)) {
+                      try {
+                        const orientation = screen.orientation as
+                          | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
+                          | undefined;
+                        await orientation?.lock?.('landscape');
+                      } catch {
+                        // Orientation lock is optional
+                      }
+                    }
+                  }}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#EF233C] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#D91E36] whitespace-nowrap shrink-0"
                 >
                   <Maximize2 className="h-3 w-3" />
