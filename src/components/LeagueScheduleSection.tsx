@@ -4,6 +4,91 @@ import type { LeagueMatch, LeagueScope } from '../types/tv';
 
 type ViewMode = 'semua' | 'skor' | 'jadwal';
 
+const ID_DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const ID_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function formatUtcToWib(isoDate: string): {
+  kickoffKey: string;
+  dateLabel: string;
+  timeLabel: string;
+} {
+  const ms = Date.parse(isoDate);
+  if (Number.isNaN(ms)) {
+    return { kickoffKey: '', dateLabel: '-', timeLabel: '-' };
+  }
+  const wib = new Date(ms + 7 * 60 * 60 * 1000);
+  const year = wib.getUTCFullYear();
+  const month = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dayNum = wib.getUTCDate();
+  const day = String(dayNum).padStart(2, '0');
+  const hour = String(wib.getUTCHours()).padStart(2, '0');
+  const minute = String(wib.getUTCMinutes()).padStart(2, '0');
+  return {
+    kickoffKey: `${year}-${month}-${day}T${hour}:${minute}`,
+    dateLabel: `${ID_DAYS[wib.getUTCDay()]}, ${dayNum} ${ID_MONTHS[wib.getUTCMonth()]}`,
+    timeLabel: `${hour}:${minute} WIB`,
+  };
+}
+
+async function fetchEspnBrowserFallback(): Promise<LeagueMatch[]> {
+  const leagues: { slug: string; label: string; country: string; scope: LeagueScope }[] = [
+    { slug: 'idn.1', label: 'Liga 1 (Super League)', country: 'Indonesia', scope: 'indonesia' },
+    { slug: 'eng.1', label: 'Premier League', country: 'England', scope: 'luar' },
+    { slug: 'esp.1', label: 'LaLiga', country: 'Spain', scope: 'luar' },
+    { slug: 'ita.1', label: 'Serie A', country: 'Italy', scope: 'luar' },
+    { slug: 'ger.1', label: 'Bundesliga', country: 'Germany', scope: 'luar' },
+    { slug: 'fra.1', label: 'Ligue 1', country: 'France', scope: 'luar' },
+    { slug: 'uefa.champions', label: 'Champions League', country: 'Europe', scope: 'luar' },
+  ];
+
+  const responses = await Promise.all(
+    leagues.map((lg) =>
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => ({ lg, data }))
+        .catch(() => ({ lg, data: null }))
+    )
+  );
+
+  const results: LeagueMatch[] = [];
+  for (const { lg, data } of responses) {
+    const events = Array.isArray(data?.events) ? data.events : [];
+    for (const ev of events) {
+      const comp = ev?.competitions?.[0];
+      const competitors = Array.isArray(comp?.competitors) ? comp.competitors : [];
+      const home = competitors.find((c: { homeAway?: string }) => c.homeAway === 'home') || competitors[0];
+      const away = competitors.find((c: { homeAway?: string }) => c.homeAway === 'away') || competitors[1];
+      if (!home || !away) continue;
+
+      const homeTeam = String(home?.team?.shortDisplayName || home?.team?.displayName || '').trim();
+      const awayTeam = String(away?.team?.shortDisplayName || away?.team?.displayName || '').trim();
+      if (!homeTeam || !awayTeam) continue;
+
+      const state = String(ev?.status?.type?.state || 'pre');
+      const shortDetail = String(ev?.status?.type?.shortDetail || '').trim();
+      const status = state === 'in' ? 'live' : state === 'post' ? 'finished' : 'upcoming';
+      const { kickoffKey, dateLabel, timeLabel } = formatUtcToWib(String(ev?.date || ''));
+
+      results.push({
+        id: String(ev?.id || `${lg.slug}-${homeTeam}-${awayTeam}`),
+        scope: lg.scope,
+        league: lg.label,
+        country: lg.country,
+        homeTeam,
+        awayTeam,
+        homeScore: status !== 'upcoming' && home?.score !== undefined ? String(home.score) : undefined,
+        awayScore: status !== 'upcoming' && away?.score !== undefined ? String(away.score) : undefined,
+        kickoffKey,
+        dateLabel,
+        timeLabel,
+        status,
+        statusText: status === 'live' ? `LIVE ${shortDetail}`.trim() : status === 'finished' ? shortDetail || 'FT' : timeLabel,
+      });
+    }
+  }
+  return results;
+}
+
 export const LeagueScheduleSection: React.FC = () => {
   const [matches, setMatches] = useState<LeagueMatch[]>([]);
   const [scope, setScope] = useState<LeagueScope>('indonesia');
@@ -17,11 +102,27 @@ export const LeagueScheduleSection: React.FC = () => {
     setIsLoading(true);
     setHasError(false);
     try {
-      const res = await fetch('/api/schedules');
-      if (!res.ok) throw new Error('Failed');
-      const data = await res.json();
-      if (Array.isArray(data.matches)) {
-        setMatches(data.matches);
+      let list: LeagueMatch[] = [];
+      try {
+        const res = await fetch('/api/schedules');
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.matches)) {
+            list = data.matches;
+          }
+        }
+      } catch {
+        // Fallback below if /api/schedules is unavailable on static deployment
+      }
+
+      if (list.length === 0) {
+        list = await fetchEspnBrowserFallback();
+      }
+
+      if (list.length > 0) {
+        setMatches(list);
+      } else {
+        setHasError(true);
       }
     } catch {
       setHasError(true);

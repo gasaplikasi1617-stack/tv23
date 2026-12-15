@@ -92,10 +92,50 @@ export const AdhanNotifier: React.FC = () => {
       const dateKey = getLocalDateKey();
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
       try {
-        const res = await fetch(`/api/prayer-times?tz=${encodeURIComponent(tz)}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as PrayerTimesPayload;
-        if (!cancelled && Array.isArray(data?.prayers)) {
+        let data: PrayerTimesPayload | null = null;
+        try {
+          const res = await fetch(`/api/prayer-times?tz=${encodeURIComponent(tz)}`);
+          if (res.ok) {
+            const parsed = (await res.json()) as PrayerTimesPayload;
+            if (Array.isArray(parsed?.prayers) && parsed.prayers.length > 0) {
+              data = parsed;
+            }
+          }
+        } catch {
+          // Fallback to direct Aladhan CORS request below
+        }
+
+        if (!data) {
+          const cityInfo =
+            tz === 'Asia/Makassar'
+              ? { city: 'Makassar', tzLabel: 'WITA' }
+              : tz === 'Asia/Jayapura'
+                ? { city: 'Jayapura', tzLabel: 'WIT' }
+                : { city: 'Jakarta', tzLabel: 'WIB' };
+          const directRes = await fetch(
+            `https://api.aladhan.com/v1/timingsByCity?city=${encodeURIComponent(cityInfo.city)}&country=Indonesia&method=20`
+          );
+          if (directRes.ok) {
+            const json = await directRes.json();
+            const timings = json?.data?.timings;
+            if (timings) {
+              const cleanTime = (v: unknown) => String(v || '').slice(0, 5);
+              data = {
+                city: cityInfo.city,
+                tzLabel: cityInfo.tzLabel,
+                prayers: [
+                  { name: 'Subuh', time: cleanTime(timings.Fajr) },
+                  { name: 'Dzuhur', time: cleanTime(timings.Dhuhr) },
+                  { name: 'Ashar', time: cleanTime(timings.Asr) },
+                  { name: 'Maghrib', time: cleanTime(timings.Maghrib) },
+                  { name: 'Isya', time: cleanTime(timings.Isha) },
+                ].filter((p) => /^\d{2}:\d{2}$/.test(p.time)),
+              };
+            }
+          }
+        }
+
+        if (!cancelled && data && Array.isArray(data.prayers)) {
           setSchedule(data);
           setLoadedDate(dateKey);
 
