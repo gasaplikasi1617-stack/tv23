@@ -35,6 +35,7 @@ export interface Channel {
   scheduleTime: string;
   accentColor: string;
   monogram: string;
+  logoUrl?: string;
   source: 'curated' | 'iptv-org' | 'radio-browser' | 'custom';
 }
 

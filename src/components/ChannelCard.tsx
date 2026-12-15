@@ -1,6 +1,7 @@
 import React from 'react';
 import { Eye, Heart, Play, Radio } from 'lucide-react';
 import type { Channel } from '../types/tv';
+import { ChannelAvatar } from './ChannelAvatar';
 
 interface ChannelCardProps {
   channel: Channel;
@@ -39,11 +40,7 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
         onClick={() => onSelect(channel)}
         className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EF233C]"
       >
-        <div
-          className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold tracking-tight text-white"
-          style={{ backgroundColor: channel.accentColor }}
-        >
-          {channel.monogram}
+        <ChannelAvatar channel={channel} size="md">
           {isActive ? (
             <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#EF233C] text-white">
               <Play className="h-2.5 w-2.5 fill-current" />
@@ -53,7 +50,7 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
               <Radio className="h-2.5 w-2.5" />
             </span>
           ) : null}
-        </div>
+        </ChannelAvatar>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">

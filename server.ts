@@ -40,6 +40,7 @@ interface ParsedChannel {
   scheduleTime: string;
   accentColor: string;
   monogram: string;
+  logoUrl?: string;
   source: 'iptv-org' | 'radio-browser' | 'custom';
 }
 
@@ -260,6 +261,7 @@ function parseM3U(
   let currentMeta: {
     rawName: string;
     group: string;
+    logoUrl?: string;
     referrer?: string;
     userAgent?: string;
   } | null = null;
@@ -272,11 +274,15 @@ function parseM3U(
       const commaIdx = line.lastIndexOf(',');
       const rawName = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : 'Saluran TV';
       const groupMatch = line.match(/group-title="([^"]*)"/i);
+      const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
       const refMatch = line.match(/http-referrer="([^"]*)"/i);
       const uaMatch = line.match(/http-user-agent="([^"]*)"/i);
+      const rawLogo = logoMatch ? logoMatch[1].trim() : '';
+      const validLogo = rawLogo && validateExternalUrl(rawLogo) ? rawLogo : undefined;
       currentMeta = {
         rawName,
         group: groupMatch ? groupMatch[1] : '',
+        logoUrl: validLogo,
         referrer: refMatch ? refMatch[1] : undefined,
         userAgent: uaMatch ? uaMatch[1] : undefined,
       };
@@ -340,6 +346,7 @@ function parseM3U(
             scheduleTime: /\[Not 24\/7\]/i.test(currentMeta.rawName) ? 'Terjadwal' : '24 Jam',
             accentColor: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
             monogram: makeMonogram(cleanName),
+            logoUrl: currentMeta.logoUrl,
             source: options.source,
           });
           if (options.limit && results.length >= options.limit) {
@@ -622,6 +629,13 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
               kidsChannels.length +
               sportsChannels.length +
               rIdx;
+            const rawFavicon = typeof st.favicon === 'string' ? st.favicon.trim() : '';
+            const validFavicon =
+              rawFavicon.startsWith('https://') &&
+              !rawFavicon.includes('ui-avatars.com') &&
+              validateExternalUrl(rawFavicon)
+                ? rawFavicon
+                : undefined;
             return {
               id: `radio-rb-${String(st.stationuuid || rIdx).slice(0, 14)}`,
               number: String(num).padStart(2, '0'),
@@ -639,6 +653,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
               scheduleTime: '24 Jam',
               accentColor: ACCENT_PALETTE[num % ACCENT_PALETTE.length],
               monogram: makeMonogram(rawName),
+              logoUrl: validFavicon,
               source: 'radio-browser',
             };
           })

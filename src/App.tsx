@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdhanNotifier } from './components/AdhanNotifier';
+import { ChannelAvatar } from './components/ChannelAvatar';
 import { ChannelCard } from './components/ChannelCard';
 import { LeagueScheduleSection } from './components/LeagueScheduleSection';
 import { LiveTVPlayer } from './components/LiveTVPlayer';
@@ -881,12 +882,7 @@ export default function App() {
                     <span className="w-6 shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
                       {ch.number}
                     </span>
-                    <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-bold text-white"
-                      style={{ backgroundColor: ch.accentColor }}
-                    >
-                      {ch.monogram}
-                    </span>
+                    <ChannelAvatar channel={ch} size="xs" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span

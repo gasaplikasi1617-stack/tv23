@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import type { Channel, StreamMode } from '../types/tv';
 import { parseSubtitleText, type SubtitleCue } from '../utils/subtitles';
+import { ChannelAvatar } from './ChannelAvatar';
 
 interface LiveTVPlayerProps {
   channel: Channel;
@@ -1005,12 +1006,11 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           />
 
           <div className="relative z-10 flex flex-col items-center">
-            <div
-              className="flex h-20 w-20 items-center justify-center rounded-2xl border border-white/15 font-mono text-lg font-bold text-white shadow-2xl sm:h-24 sm:w-24 sm:text-xl"
-              style={{ backgroundColor: channel.accentColor }}
-            >
-              {channel.monogram}
-            </div>
+            <ChannelAvatar
+              channel={channel}
+              size="xl"
+              className="border border-white/15 shadow-2xl"
+            />
 
             <div className="mt-4 flex items-center gap-2 text-xs font-medium text-slate-300">
               <Radio className="h-3.5 w-3.5 text-[#EF233C]" />
@@ -1052,12 +1052,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         }`}
       >
         <div className="min-w-0 flex items-center gap-3">
-          <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-semibold text-white"
-            style={{ backgroundColor: channel.accentColor }}
-          >
-            {channel.monogram}
-          </span>
+          <ChannelAvatar channel={channel} size="sm" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs text-slate-400 tabular-nums">
@@ -1694,12 +1689,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
                     active ? 'bg-[#EF233C]/20' : isOffline ? 'opacity-75 hover:bg-white/5' : 'hover:bg-white/5'
                   }`}
                 >
-                  <span
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-bold text-white"
-                    style={{ backgroundColor: ch.accentColor }}
-                  >
-                    {ch.monogram}
-                  </span>
+                  <ChannelAvatar channel={ch} size="xs" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono text-[11px] text-slate-400 tabular-nums">
