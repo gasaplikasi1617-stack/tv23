@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import {
   ChevronLeft,
   ChevronRight,
+  List,
   Maximize2,
   Minimize2,
   Moon,
@@ -14,13 +15,18 @@ import {
   Tv,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { Channel, StreamMode } from '../types/tv';
 
 interface LiveTVPlayerProps {
   channel: Channel;
+  channels?: Channel[];
   streamMode: StreamMode;
+  isFullscreen: boolean;
+  onToggleFullscreen: (force?: boolean) => void;
   onChangeStreamMode: (mode: StreamMode) => void;
+  onSelectChannel?: (channel: Channel) => void;
   onPrevChannel: () => void;
   onNextChannel: () => void;
 }
@@ -34,8 +40,12 @@ interface QualityOption {
 
 export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   channel,
+  channels = [],
   streamMode,
+  isFullscreen,
+  onToggleFullscreen,
   onChangeStreamMode,
+  onSelectChannel,
   onPrevChannel,
   onNextChannel,
 }) => {
@@ -43,17 +53,18 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const autoRetriedProxyRef = useRef(false);
+  const hideTimerRef = useRef<number | null>(null);
 
   const [status, setStatus] = useState<PlayerStatus>('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(0.9);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [qualities, setQualities] = useState<QualityOption[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
   const [sleepMinutes, setSleepMinutes] = useState<number>(0);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
   const [showControls, setShowControls] = useState(true);
+  const [showChannelDrawer, setShowChannelDrawer] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   const effectiveMode: StreamMode =
@@ -176,11 +187,63 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      if (!document.fullscreenElement) {
+        setShowChannelDrawer(false);
+        onToggleFullscreen(false);
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+  }, [onToggleFullscreen]);
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      setShowChannelDrawer(false);
+      document.body.style.overflow = '';
+      return;
+    }
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showChannelDrawer) {
+          setShowChannelDrawer(false);
+        } else {
+          exitFullscreen();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        onPrevChannel();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        onNextChannel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen, showChannelDrawer]);
+
+  const scheduleHideControls = () => {
+    setShowControls(true);
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+    }
+    if (status === 'playing' && !showChannelDrawer) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setShowControls(false);
+      }, 3000);
+    }
+  };
+
+  useEffect(() => {
+    scheduleHideControls();
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    };
+  }, [status, isFullscreen, showChannelDrawer]);
 
   useEffect(() => {
     if (sleepMinutes <= 0) {
@@ -224,17 +287,35 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     }
   };
 
-  const toggleFullscreen = async () => {
+  const enterFullscreen = async () => {
+    onToggleFullscreen(true);
     const el = containerRef.current;
     if (!el) return;
     try {
-      if (!document.fullscreenElement) {
+      if (!document.fullscreenElement && el.requestFullscreen) {
         await el.requestFullscreen();
-      } else {
+      }
+    } catch {
+      // In-viewport fixed fullscreen overlay remains active when native API is restricted
+    }
+  };
+
+  const exitFullscreen = async () => {
+    onToggleFullscreen(false);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
         await document.exitFullscreen();
       }
     } catch {
-      // Ignore fullscreen denial on restricted embeds
+      // Ignore exit fullscreen error
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    if (!isFullscreen) {
+      await enterFullscreen();
+    } else {
+      await exitFullscreen();
     }
   };
 
@@ -267,14 +348,22 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   return (
     <div
       ref={containerRef}
-      onMouseMove={() => setShowControls(true)}
-      onTouchStart={() => setShowControls(true)}
-      className="group relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-[#050608] shadow-2xl"
+      onMouseMove={scheduleHideControls}
+      onTouchStart={scheduleHideControls}
+      className={
+        isFullscreen
+          ? 'group fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-black'
+          : 'group relative aspect-video w-full max-h-[78vh] overflow-hidden bg-black'
+      }
     >
       <video
         ref={videoRef}
         playsInline
-        onClick={togglePlay}
+        onClick={() => {
+          scheduleHideControls();
+          togglePlay();
+        }}
+        onDoubleClick={toggleFullscreen}
         onPlaying={() => setStatus('playing')}
         onPause={() => {
           if (status !== 'error') setStatus('paused');
@@ -282,7 +371,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         onWaiting={() => {
           if (status === 'playing') setStatus('loading');
         }}
-        className="h-full w-full cursor-pointer object-contain bg-black"
+        className="h-full w-full cursor-pointer bg-black object-contain"
       />
 
       {/* Top Overlay Scrim: Active Channel Identity & Real Streaming Status */}
@@ -314,7 +403,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 text-xs font-medium">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-3 text-xs font-medium">
           {status === 'playing' && (
             <span className="inline-flex items-center gap-1.5 text-white">
               <span className="h-2 w-2 rounded-full bg-[#EF233C] animate-pulse" />
@@ -325,6 +414,26 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             <span className="font-mono text-slate-300 tabular-nums">
               {formatTimer(sleepRemainingSec)}
             </span>
+          )}
+          {isFullscreen && channels.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowChannelDrawer((v) => !v)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-white/15"
+            >
+              <List className="h-4 w-4" />
+              <span>Saluran</span>
+            </button>
+          )}
+          {isFullscreen && (
+            <button
+              type="button"
+              onClick={exitFullscreen}
+              aria-label="Keluar dari layar penuh"
+              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-white/15 bg-black/60 text-white backdrop-blur-sm hover:bg-white/15"
+            >
+              <X className="h-4 w-4" />
+            </button>
           )}
         </div>
       </div>
@@ -508,12 +617,73 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             onClick={toggleFullscreen}
             title={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
             aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white hover:bg-white/10"
           >
             {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+            <span className="hidden sm:inline">
+              {isFullscreen ? 'Perkecil' : 'Layar Penuh'}
+            </span>
           </button>
         </div>
       </div>
+
+      {/* In-Fullscreen Slide-Over Channel Switcher */}
+      {isFullscreen && showChannelDrawer && channels.length > 0 && (
+        <aside
+          aria-label="Daftar saluran layar penuh"
+          className="absolute inset-y-0 right-0 z-20 flex w-72 max-w-[85vw] flex-col border-l border-white/12 bg-[#0A0B0F]/95 backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+            <span className="font-display text-sm font-semibold text-white">
+              Ganti Saluran TV
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowChannelDrawer(false)}
+              aria-label="Tutup daftar saluran"
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="channel-scroll flex-1 overflow-y-auto divide-y divide-white/6">
+            {channels.map((ch) => {
+              const active = ch.id === channel.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectChannel?.(ch);
+                    setShowChannelDrawer(false);
+                  }}
+                  className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors ${
+                    active ? 'bg-[#EF233C]/20' : 'hover:bg-white/5'
+                  }`}
+                >
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-bold text-white"
+                    style={{ backgroundColor: ch.accentColor }}
+                  >
+                    {ch.monogram}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        {ch.number}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-white">
+                        {ch.name}
+                      </span>
+                    </div>
+                    <p className="truncate text-[11px] text-slate-400">{ch.currentProgram}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+      )}
     </div>
   );
 };

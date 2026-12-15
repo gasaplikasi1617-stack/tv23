@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Compass,
   Heart,
   Home,
   ListPlus,
+  Maximize2,
   RefreshCw,
   Search,
   Server,
@@ -107,8 +108,13 @@ export default function App() {
   const [streamMode, setStreamMode] = useState<StreamMode>('direct');
   const [isLoadingRemote, setIsLoadingRemote] = useState(false);
   const [isPlaylistOpen, setIsPlaylistOpen] = useState(false);
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('beranda');
   const [copiedShare, setCopiedShare] = useState(false);
+
+  const handleToggleFullscreen = useCallback((force?: boolean) => {
+    setIsPlayerFullscreen((prev) => (typeof force === 'boolean' ? force : !prev));
+  }, []);
 
   const loadDirectory = async () => {
     setIsLoadingRemote(true);
@@ -313,6 +319,21 @@ export default function App() {
         </div>
       </header>
 
+      {/* Edge-to-Edge Full-Width TV Screen Stage */}
+      <section ref={playerSectionRef} aria-label="Pemutar siaran TV" className="w-full border-b border-white/8 bg-black">
+        <LiveTVPlayer
+          channel={activeChannel}
+          channels={allChannels}
+          streamMode={streamMode}
+          isFullscreen={isPlayerFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
+          onChangeStreamMode={setStreamMode}
+          onSelectChannel={handleSelectChannel}
+          onPrevChannel={() => handleZap(-1)}
+          onNextChannel={() => handleZap(1)}
+        />
+      </section>
+
       {/* Main Content Workspace */}
       <main
         id="top"
@@ -320,17 +341,9 @@ export default function App() {
       >
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1fr_360px] xl:grid-cols-[1fr_390px]">
           {/* Left Primary Broadcast Column */}
-          <div ref={playerSectionRef} className="min-w-0">
-            <LiveTVPlayer
-              channel={activeChannel}
-              streamMode={streamMode}
-              onChangeStreamMode={setStreamMode}
-              onPrevChannel={() => handleZap(-1)}
-              onNextChannel={() => handleZap(1)}
-            />
-
+          <div className="min-w-0">
             {/* Now Playing Metadata & Action Bar */}
-            <div className="mt-4 flex flex-col justify-between gap-4 border-b border-white/8 pb-5 sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-4 border-b border-white/8 pb-5 sm:flex-row sm:items-center">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs text-slate-400">
                   <span className="font-mono text-[#EF233C] tabular-nums">
@@ -356,6 +369,15 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsPlayerFullscreen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#EF233C] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#D91E36] whitespace-nowrap shrink-0"
+                >
+                  <Maximize2 className="h-4 w-4" />
+                  <span>Layar Penuh</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => toggleFavorite(activeChannel.id)}
