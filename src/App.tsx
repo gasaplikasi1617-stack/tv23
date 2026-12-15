@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { ChannelCard } from './components/ChannelCard';
+import { LeagueScheduleSection } from './components/LeagueScheduleSection';
 import { LiveTVPlayer } from './components/LiveTVPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlaylistModal } from './components/PlaylistModal';
@@ -134,6 +135,7 @@ function matchesRadioRegion(ch: Channel, region: RadioRegionTab, favorites: stri
 
 export default function App() {
   const playerSectionRef = useRef<HTMLDivElement>(null);
+  const scheduleSectionRef = useRef<HTMLDivElement>(null);
   const catalogSectionRef = useRef<HTMLElement>(null);
 
   const [remoteChannels, setRemoteChannels] = useState<Channel[]>([]);
@@ -163,13 +165,21 @@ export default function App() {
   });
 
   const allChannels = useMemo(() => {
-    const merged = [...CURATED_CHANNELS, ...customChannels];
+    const merged: Channel[] = [];
+    const seenIds = new Set<string>();
+    for (const c of [...CURATED_CHANNELS, ...customChannels]) {
+      if (!seenIds.has(c.id)) {
+        merged.push(c);
+        seenIds.add(c.id);
+      }
+    }
     const seenUrls = new Set(merged.map((c) => c.streamUrl));
     const seenNames = new Set(merged.map((c) => c.name.toLowerCase()));
 
     for (const rc of remoteChannels) {
-      if (!seenUrls.has(rc.streamUrl) && !seenNames.has(rc.name.toLowerCase())) {
+      if (!seenIds.has(rc.id) && !seenUrls.has(rc.streamUrl) && !seenNames.has(rc.name.toLowerCase())) {
         merged.push(rc);
+        seenIds.add(rc.id);
         seenUrls.add(rc.streamUrl);
         seenNames.add(rc.name.toLowerCase());
       }
@@ -439,10 +449,12 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => jumpToCatalog('tv', 'TV Kabel')}
+              onClick={() =>
+                scheduleSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
               className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
             >
-              TV Kabel
+              Jadwal Bola
             </button>
             <button
               type="button"
@@ -545,11 +557,16 @@ export default function App() {
               </div>
             </div>
 
+            {/* Simple Football League Schedules (Indonesia & International) */}
+            <div ref={scheduleSectionRef}>
+              <LeagueScheduleSection />
+            </div>
+
             {/* Channel Catalog & Easy Search / Categorization */}
             <section
               ref={catalogSectionRef}
               aria-labelledby="katalog-heading"
-              className="mt-5"
+              className="mt-6"
             >
               {/* Top Row: Media Switcher (Semua / TV / Radio) + Search Bar */}
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

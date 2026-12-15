@@ -56,3 +56,22 @@ export interface CustomPlaylistSource {
   channelCount: number;
   addedAt: string;
 }
+
+export type LeagueScope = 'indonesia' | 'luar';
+export type MatchStatus = 'live' | 'upcoming' | 'finished';
+
+export interface LeagueMatch {
+  id: string;
+  scope: LeagueScope;
+  league: string;
+  country: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore?: string;
+  awayScore?: string;
+  kickoffKey: string;
+  dateLabel: string;
+  timeLabel: string;
+  status: MatchStatus;
+  statusText: string;
+}

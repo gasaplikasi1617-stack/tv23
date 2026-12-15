@@ -2701,7 +2701,7 @@ export const CURATED_CHANNELS: Channel[] = [
     source: 'curated',
   },
   {
-    id: 'moji-tv-id',
+    id: 'moji-tv-olahraga',
     number: '152',
     name: 'Moji TV Indonesia',
     category: 'Olahraga',
