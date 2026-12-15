@@ -36,6 +36,9 @@ interface LiveTVPlayerProps {
   isScreenOff: boolean;
   channelViewers?: number;
   totalViewers?: number;
+  streamStatus?: 'online' | 'offline';
+  streamStatuses?: Record<string, 'online' | 'offline'>;
+  onStreamHealthChange?: (channelId: string, status: 'online' | 'offline') => void;
   onToggleFullscreen: (force?: boolean) => void;
   onToggleScreenOff: (force?: boolean) => void;
   onChangeStreamMode: (mode: StreamMode) => void;
@@ -67,6 +70,9 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   isScreenOff,
   channelViewers,
   totalViewers,
+  streamStatus,
+  streamStatuses,
+  onStreamHealthChange,
   onToggleFullscreen,
   onToggleScreenOff,
   onChangeStreamMode,
@@ -217,6 +223,15 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     userPausedRef.current = false;
     setPillarboxScale('none');
   }, [channel.id]);
+
+  useEffect(() => {
+    if (!onStreamHealthChange) return;
+    if (status === 'playing') {
+      onStreamHealthChange(channel.id, 'online');
+    } else if (status === 'error') {
+      onStreamHealthChange(channel.id, 'offline');
+    }
+  }, [status, channel.id, onStreamHealthChange]);
 
   // Automatically detect baked-in black sidebars (e.g. 4:3 archive feeds inside a 16:9 stream)
   useEffect(() => {
@@ -1060,12 +1075,17 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         </div>
 
         <div className="pointer-events-auto flex shrink-0 items-center gap-2.5 text-xs font-medium sm:gap-3">
-          {status === 'playing' && (
+          {status === 'playing' ? (
             <span className="inline-flex items-center gap-1.5 text-white">
               <span className="h-2 w-2 rounded-full bg-[#EF233C] animate-pulse" />
               {isRadio ? 'ON AIR' : 'LIVE'}
             </span>
-          )}
+          ) : (status === 'error' || streamStatus === 'offline') ? (
+            <span className="inline-flex items-center gap-1.5 rounded border border-rose-500/40 bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+              OFFLINE
+            </span>
+          ) : null}
           {typeof channelViewers === 'number' && channelViewers > 0 && (
             <span
               title={`${channelViewers.toLocaleString('id-ID')} penonton live di saluran ini${
@@ -1137,7 +1157,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             {isRadio ? <Radio className="h-6 w-6" /> : <Tv className="h-6 w-6" />}
           </div>
           <h3 className="mt-3 font-display text-base font-semibold text-white">
-            Siaran Tidak Tersedia Saat Ini
+            Siaran Sedang Offline
           </h3>
           <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-400">
             {errorMessage}
@@ -1661,6 +1681,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           <div className="channel-scroll flex-1 overflow-y-auto divide-y divide-white/6">
             {channels.map((ch) => {
               const active = ch.id === channel.id;
+              const isOffline = streamStatuses?.[ch.id] === 'offline';
               return (
                 <button
                   key={ch.id}
@@ -1670,7 +1691,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
                     setShowChannelDrawer(false);
                   }}
                   className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors ${
-                    active ? 'bg-[#EF233C]/20' : 'hover:bg-white/5'
+                    active ? 'bg-[#EF233C]/20' : isOffline ? 'opacity-75 hover:bg-white/5' : 'hover:bg-white/5'
                   }`}
                 >
                   <span
@@ -1687,6 +1708,11 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
                       <span className="truncate text-xs font-semibold text-white">
                         {ch.name}
                       </span>
+                      {isOffline && (
+                        <span className="shrink-0 rounded border border-rose-500/30 bg-rose-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase text-rose-300">
+                          Offline
+                        </span>
+                      )}
                     </div>
                     <p className="truncate text-[11px] text-slate-400">{ch.currentProgram}</p>
                   </div>

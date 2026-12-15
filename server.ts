@@ -356,14 +356,162 @@ function parseM3U(
 
 let cachedIptvChannels: ParsedChannel[] = [];
 let cacheUpdatedAt = 0;
+let inflightDirectoryPromise: Promise<ParsedChannel[]> | null = null;
 const CACHE_TTL_MS = 15 * 60 * 1000;
+
+interface StreamHealthEntry {
+  status: 'online' | 'offline';
+  checkedAt: number;
+}
+
+const STREAM_ONLINE_TTL_MS = 10 * 60 * 1000;
+const STREAM_OFFLINE_TTL_MS = 120 * 1000;
+const streamHealthCache = new Map<string, StreamHealthEntry>();
+
+async function probeStreamUrl(
+  rawUrl: string,
+  options?: { referrer?: string; userAgent?: string; checkSubPlaylist?: boolean; timeoutMs?: number }
+): Promise<'online' | 'offline'> {
+  const valid = validateExternalUrl(rawUrl);
+  if (!valid) return 'offline';
+
+  const cacheKey = valid.toString();
+  const cached = streamHealthCache.get(cacheKey);
+  const ttl = cached?.status === 'online' ? STREAM_ONLINE_TTL_MS : STREAM_OFFLINE_TTL_MS;
+  if (cached && Date.now() - cached.checkedAt < ttl) {
+    return cached.status;
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 7000;
+  const headers: Record<string, string> = {
+    'User-Agent':
+      options?.userAgent ||
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept: '*/*',
+  };
+  if (options?.referrer && validateExternalUrl(options.referrer)) {
+    headers['Referer'] = options.referrer;
+  }
+
+  let status: 'online' | 'offline' = 'offline';
+  let isTimeout = false;
+  try {
+    const res = await fetch(cacheKey, {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.ok) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const lowerUrl = (res.url || cacheKey).toLowerCase();
+      const looksLikeM3u8 =
+        lowerUrl.includes('.m3u8') || ct.includes('mpegurl') || ct.includes('m3u8');
+
+      if (!looksLikeM3u8) {
+        const isBadHtmlOrJson =
+          ct.includes('text/html') ||
+          ct.includes('application/json') ||
+          ct.includes('application/xhtml') ||
+          ct.includes('text/plain');
+        await res.body?.cancel?.().catch(() => {});
+        status = isBadHtmlOrJson ? 'offline' : 'online';
+      } else {
+        const text = await res.text();
+        if (text.includes('#EXTM3U')) {
+          const lines = text
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => l && !l.startsWith('#'));
+
+          if (lines.length > 0) {
+            if (!options?.checkSubPlaylist) {
+              status = 'online';
+            } else {
+              const firstChild = lines[0];
+              const isSegment = /\.(ts|aac|mp4|m4s|m4a)(\?|$)/i.test(firstChild);
+              if (isSegment) {
+                status = 'online';
+              } else {
+                const childUrl = validateExternalUrl(
+                  new URL(firstChild, res.url || cacheKey).toString()
+                );
+                if (childUrl) {
+                  const subRes = await fetch(childUrl.toString(), {
+                    headers,
+                    redirect: 'follow',
+                    signal: AbortSignal.timeout(5000),
+                  });
+                  if (subRes.ok) {
+                    const subCt = (subRes.headers.get('content-type') || '').toLowerCase();
+                    if (
+                      childUrl.pathname.toLowerCase().includes('.m3u8') ||
+                      subCt.includes('mpegurl')
+                    ) {
+                      const subText = await subRes.text();
+                      status = subText.includes('#EXTM3U') ? 'online' : 'offline';
+                    } else {
+                      await subRes.body?.cancel?.().catch(() => {});
+                      status = 'online';
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } else {
+      await res.body?.cancel?.().catch(() => {});
+    }
+  } catch (err) {
+    status = 'offline';
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      isTimeout = true;
+    }
+  }
+
+  if (status === 'online' || !isTimeout) {
+    streamHealthCache.set(cacheKey, { status, checkedAt: Date.now() });
+  }
+  return status;
+}
+
+async function filterLiveChannels(channels: ParsedChannel[]): Promise<ParsedChannel[]> {
+  const verified: ParsedChannel[] = [];
+  const BATCH_SIZE = 8;
+  for (let i = 0; i < channels.length; i += BATCH_SIZE) {
+    const batch = channels.slice(i, i + BATCH_SIZE);
+    const statuses = await Promise.all(
+      batch.map((ch) =>
+        probeStreamUrl(ch.streamUrl, {
+          referrer: ch.referrer,
+          userAgent: ch.userAgent,
+          checkSubPlaylist: false,
+          timeoutMs: 3500,
+        })
+      )
+    );
+    batch.forEach((ch, idx) => {
+      if (statuses[idx] === 'online') {
+        verified.push(ch);
+      }
+    });
+  }
+  return verified;
+}
 
 async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
   if (cachedIptvChannels.length > 0 && Date.now() - cacheUpdatedAt < CACHE_TTL_MS) {
     return cachedIptvChannels;
   }
+  if (inflightDirectoryPromise) {
+    return inflightDirectoryPromise;
+  }
 
-  try {
+  inflightDirectoryPromise = (async () => {
+    try {
     const [idRes, moviesRes, docRes, kidsRes, sportsRes] = await Promise.all([
       fetch('https://iptv-org.github.io/iptv/countries/id.m3u', {
         signal: AbortSignal.timeout(7000),
@@ -496,7 +644,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
           })
       : [];
 
-    const combined = [
+    const combinedRaw = [
       ...idChannels,
       ...movieChannels,
       ...docChannels,
@@ -504,6 +652,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       ...sportsChannels,
       ...radioChannels,
     ];
+    const combined = await filterLiveChannels(combinedRaw);
     if (combined.length > 0) {
       cachedIptvChannels = combined;
       cacheUpdatedAt = Date.now();
@@ -511,7 +660,12 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
     return combined;
   } catch {
     return cachedIptvChannels;
+  } finally {
+    inflightDirectoryPromise = null;
   }
+  })();
+
+  return inflightDirectoryPromise;
 }
 
 interface LeagueScheduleItem {
@@ -844,6 +998,64 @@ async function startServer() {
       channels,
       fetchedAt: cacheUpdatedAt || Date.now(),
     });
+  });
+
+  app.get('/api/stream-status', async (req, res) => {
+    const target = typeof req.query.url === 'string' ? req.query.url : '';
+    const ref = typeof req.query.ref === 'string' ? req.query.ref : undefined;
+    const ua = typeof req.query.ua === 'string' ? req.query.ua : undefined;
+    if (!target) {
+      res.status(400).json({ error: 'url is required' });
+      return;
+    }
+    const status = await probeStreamUrl(target, {
+      referrer: ref,
+      userAgent: ua,
+      checkSubPlaylist: true,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status, checkedAt: Date.now() });
+  });
+
+  app.post('/api/stream-status', async (req, res) => {
+    interface StreamProbeItem {
+      id: string;
+      url: string;
+      referrer?: string;
+      userAgent?: string;
+    }
+    const rawItems: unknown[] = Array.isArray(req.body?.items) ? req.body.items : [];
+    const items: StreamProbeItem[] = rawItems.slice(0, 60).filter(
+      (item: unknown): item is StreamProbeItem =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof (item as { id?: unknown }).id === 'string' &&
+            typeof (item as { url?: unknown }).url === 'string'
+        )
+    );
+
+    const statuses: Record<string, 'online' | 'offline'> = {};
+    const BATCH_SIZE = 6;
+    for (let i = 0; i < items.length; i += BATCH_SIZE) {
+      const batch = items.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map((item) =>
+          probeStreamUrl(item.url, {
+            referrer: typeof item.referrer === 'string' ? item.referrer : undefined,
+            userAgent: typeof item.userAgent === 'string' ? item.userAgent : undefined,
+            checkSubPlaylist: false,
+            timeoutMs: 7000,
+          })
+        )
+      );
+      batch.forEach((item, idx) => {
+        statuses[item.id] = results[idx];
+      });
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ statuses, checkedAt: Date.now() });
   });
 
   app.get('/api/schedules', async (_req, res) => {

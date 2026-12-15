@@ -210,6 +210,7 @@ export default function App() {
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [isScreenOff, setIsScreenOff] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('beranda');
+  const [streamStatuses, setStreamStatuses] = useState<Record<string, 'online' | 'offline'>>({});
 
   const { totalViewers, channelViewers, perChannel } = useLiveViewers(activeChannel.id);
 
@@ -221,7 +222,49 @@ export default function App() {
     setIsScreenOff((prev) => (typeof force === 'boolean' ? force : !prev));
   }, []);
 
-  const loadDirectory = async () => {
+  const handleStreamHealthChange = useCallback(
+    (channelId: string, status: 'online' | 'offline') => {
+      setStreamStatuses((prev) => (prev[channelId] === status ? prev : { ...prev, [channelId]: status }));
+    },
+    []
+  );
+
+  const checkStreamsHealth = useCallback(async (channelsToCheck: Channel[]) => {
+    const sorted = [...channelsToCheck].sort((a, b) => {
+      const rankA = CATEGORY_ORDER[a.category] ?? 99;
+      const rankB = CATEGORY_ORDER[b.category] ?? 99;
+      return rankA - rankB;
+    });
+
+    const CHUNK_SIZE = 24;
+    for (let i = 0; i < sorted.length; i += CHUNK_SIZE) {
+      const chunk = sorted.slice(i, i + CHUNK_SIZE);
+      try {
+        const res = await fetch('/api/stream-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: chunk.map((ch) => ({
+              id: ch.id,
+              url: ch.streamUrl,
+              referrer: ch.referrer,
+              userAgent: ch.userAgent,
+            })),
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.statuses && typeof data.statuses === 'object') {
+            setStreamStatuses((prev) => ({ ...prev, ...data.statuses }));
+          }
+        }
+      } catch {
+        // Ignore transient network errors during background health checks
+      }
+    }
+  }, []);
+
+  const loadDirectory = useCallback(async (runHealthProbe = true) => {
     setIsLoadingRemote(true);
     try {
       const res = await fetch('/api/channels');
@@ -235,12 +278,15 @@ export default function App() {
       // Keep curated + cached channels silently on offline mode
     } finally {
       setIsLoadingRemote(false);
+      if (runHealthProbe) {
+        void checkStreamsHealth(CURATED_CHANNELS);
+      }
     }
-  };
+  }, [checkStreamsHealth]);
 
   useEffect(() => {
-    loadDirectory();
-  }, []);
+    void loadDirectory(true);
+  }, [loadDirectory]);
 
   useEffect(() => {
     try {
@@ -458,6 +504,9 @@ export default function App() {
           isScreenOff={isScreenOff}
           channelViewers={channelViewers}
           totalViewers={totalViewers}
+          streamStatus={streamStatuses[activeChannel.id]}
+          streamStatuses={streamStatuses}
+          onStreamHealthChange={handleStreamHealthChange}
           onToggleFullscreen={handleToggleFullscreen}
           onToggleScreenOff={handleToggleScreenOff}
           onChangeStreamMode={setStreamMode}
@@ -488,6 +537,14 @@ export default function App() {
                   <span>{activeChannel.frequency || activeChannel.category}</span>
                   <span aria-hidden="true">·</span>
                   <span>{activeChannel.country}</span>
+                  {streamStatuses[activeChannel.id] === 'offline' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="rounded border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-300">
+                        Offline
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1 font-medium text-emerald-400 tabular-nums">
                     <Eye className="h-3 w-3" />
@@ -657,10 +714,10 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={loadDirectory}
+                    onClick={() => void loadDirectory(true)}
                     disabled={isLoadingRemote}
-                    title="Segarkan daftar saluran"
-                    aria-label="Segarkan daftar saluran"
+                    title="Segarkan daftar & status saluran"
+                    aria-label="Segarkan daftar & status saluran"
                     className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-white/10 bg-[#13151C] text-slate-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-50"
                   >
                     <RefreshCw className={`h-4 w-4 ${isLoadingRemote ? 'animate-spin' : ''}`} />
@@ -770,6 +827,7 @@ export default function App() {
                       isActive={channel.id === activeChannel.id}
                       isFavorite={favorites.includes(channel.id)}
                       viewerCount={perChannel[channel.id]}
+                      streamStatus={streamStatuses[channel.id]}
                       onSelect={handleSelectChannel}
                       onToggleFavorite={toggleFavorite}
                     />
@@ -810,13 +868,14 @@ export default function App() {
               {sidebarChannels.map((ch) => {
                 const isSelected = ch.id === activeChannel.id;
                 const count = perChannel[ch.id] || 0;
+                const isOffline = streamStatuses[ch.id] === 'offline';
                 return (
                   <button
                     key={ch.id}
                     type="button"
                     onClick={() => handleSelectChannel(ch)}
                     className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                      isSelected ? 'bg-[#EF233C]/12' : 'hover:bg-white/[0.03]'
+                      isSelected ? 'bg-[#EF233C]/12' : isOffline ? 'opacity-70 hover:bg-white/[0.03]' : 'hover:bg-white/[0.03]'
                     }`}
                   >
                     <span className="w-6 shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
@@ -829,13 +888,20 @@ export default function App() {
                       {ch.monogram}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <span
-                        className={`block truncate text-xs font-semibold ${
-                          isSelected ? 'text-white' : 'text-slate-200'
-                        }`}
-                      >
-                        {ch.name}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`truncate text-xs font-semibold ${
+                            isSelected ? 'text-white' : 'text-slate-200'
+                          }`}
+                        >
+                          {ch.name}
+                        </span>
+                        {isOffline && (
+                          <span className="shrink-0 rounded border border-rose-500/30 bg-rose-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase text-rose-300">
+                            Offline
+                          </span>
+                        )}
+                      </div>
                       <span className="block truncate text-[11px] text-slate-400">
                         {ch.frequency || ch.category}
                       </span>
