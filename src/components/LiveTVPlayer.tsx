@@ -74,6 +74,15 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackOption[]>([]);
   const [selectedSubtitleTrack, setSelectedSubtitleTrack] = useState<number>(-1);
+  const [autoSubtitle, setAutoSubtitle] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('bittv_auto_subtitle_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const autoSubtitleRef = useRef(autoSubtitle);
   const [customSubtitles, setCustomSubtitles] = useState<SubtitleCue[]>([]);
   const [customSubtitleName, setCustomSubtitleName] = useState<string>('');
   const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
@@ -95,6 +104,33 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     if (channel.referrer) params.set('ref', channel.referrer);
     if (channel.userAgent) params.set('ua', channel.userAgent);
     return `/api/hls-proxy?${params.toString()}`;
+  };
+
+  useEffect(() => {
+    autoSubtitleRef.current = autoSubtitle;
+    try {
+      localStorage.setItem('bittv_auto_subtitle_v1', String(autoSubtitle));
+    } catch {
+      // Ignore storage error
+    }
+  }, [autoSubtitle]);
+
+  const pickPreferredSubtitleIndex = (tracks: SubtitleTrackOption[]): number => {
+    if (tracks.length === 0) return -1;
+    const idIdx = tracks.findIndex(
+      (t) =>
+        t.lang.toLowerCase().startsWith('id') ||
+        t.lang.toLowerCase().startsWith('ind') ||
+        t.name.toLowerCase().includes('indonesia')
+    );
+    if (idIdx >= 0) return idIdx;
+    const enIdx = tracks.findIndex(
+      (t) =>
+        t.lang.toLowerCase().startsWith('en') ||
+        t.name.toLowerCase().includes('english')
+    );
+    if (enIdx >= 0) return enIdx;
+    return 0;
   };
 
   useEffect(() => {
@@ -159,6 +195,11 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           lang: t.lang || '',
         }));
         setSubtitleTracks(tracks);
+        if (autoSubtitleRef.current && tracks.length > 0) {
+          const preferredIdx = pickPreferredSubtitleIndex(tracks);
+          hls.subtitleTrack = preferredIdx;
+          setSelectedSubtitleTrack(preferredIdx);
+        }
       });
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
@@ -304,6 +345,32 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         video.textTracks[i].mode = 'disabled';
       }
       setActiveSubtitleText('');
+
+      if (!Hls.isSupported()) {
+        const discoverNativeTracks = () => {
+          const nativeList: SubtitleTrackOption[] = [];
+          for (let i = 0; i < video.textTracks.length; i++) {
+            const t = video.textTracks[i];
+            if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
+            nativeList.push({
+              index: nativeList.length,
+              name: t.label || t.language || `Subtitle ${nativeList.length + 1}`,
+              lang: t.language || '',
+            });
+          }
+          if (nativeList.length > 0) {
+            setSubtitleTracks(nativeList);
+            if (autoSubtitleRef.current) {
+              setSelectedSubtitleTrack(pickPreferredSubtitleIndex(nativeList));
+            }
+          }
+        };
+        video.textTracks.addEventListener('addtrack', discoverNativeTracks);
+        discoverNativeTracks();
+        return () => {
+          video.textTracks.removeEventListener('addtrack', discoverNativeTracks);
+        };
+      }
       return;
     }
 
@@ -347,18 +414,6 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         e.track.addEventListener('cuechange', fn);
         listeners.push({ track: e.track, fn });
       }
-      if (!Hls.isSupported() && subtitleTracks.length === 0) {
-        const nativeList: SubtitleTrackOption[] = [];
-        for (let i = 0; i < video.textTracks.length; i++) {
-          const t = video.textTracks[i];
-          nativeList.push({
-            index: i,
-            name: t.label || t.language || `Subtitle ${i + 1}`,
-            lang: t.language || '',
-          });
-        }
-        setSubtitleTracks(nativeList);
-      }
       syncTracks();
     };
 
@@ -371,7 +426,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         item.track.removeEventListener('cuechange', item.fn);
       }
     };
-  }, [selectedSubtitleTrack, customSubtitles, subtitleOffsetSec, subtitleTracks.length]);
+  }, [selectedSubtitleTrack, customSubtitles, subtitleOffsetSec]);
 
   useEffect(() => {
     if (sleepMinutes <= 0) {
@@ -771,11 +826,15 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
               title="Pengaturan Subtitle (CC)"
               aria-label="Pengaturan Subtitle"
               className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors hover:bg-white/10 ${
-                selectedSubtitleTrack !== -1 ? 'text-[#EF233C]' : 'text-slate-200 hover:text-white'
+                selectedSubtitleTrack !== -1 || autoSubtitle
+                  ? 'text-[#EF233C]'
+                  : 'text-slate-200 hover:text-white'
               }`}
             >
               <Subtitles className="h-4 w-4" />
-              <span className="hidden font-mono sm:inline">CC</span>
+              <span className="hidden font-mono sm:inline">
+                {selectedSubtitleTrack !== -1 ? 'CC' : autoSubtitle ? 'CC Auto' : 'CC'}
+              </span>
             </button>
 
             {showSubtitleMenu && (
@@ -798,7 +857,32 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
                   </button>
                 </div>
 
-                <div className="mt-2.5 space-y-1">
+                {/* Auto Subtitle Toggle */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !autoSubtitle;
+                    setAutoSubtitle(next);
+                    if (next && selectedSubtitleTrack === -1 && subtitleTracks.length > 0) {
+                      const idx = pickPreferredSubtitleIndex(subtitleTracks);
+                      handleSelectSubtitleTrack(idx);
+                    } else if (!next && selectedSubtitleTrack >= 0) {
+                      handleSelectSubtitleTrack(-1);
+                    }
+                  }}
+                  className="mt-2.5 flex min-h-[38px] w-full items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08]"
+                >
+                  <span>Aktifkan Subtitle Otomatis</span>
+                  <span
+                    className={`font-mono text-[10px] font-semibold ${
+                      autoSubtitle ? 'text-[#EF233C]' : 'text-slate-400'
+                    }`}
+                  >
+                    {autoSubtitle ? 'AKTIF' : 'MATI'}
+                  </span>
+                </button>
+
+                <div className="mt-2 space-y-1">
                   <button
                     type="button"
                     onClick={() => handleSelectSubtitleTrack(-1)}
@@ -851,7 +935,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 
                   {subtitleTracks.length === 0 && customSubtitles.length === 0 && (
                     <p className="px-2 py-1.5 text-[11px] leading-relaxed text-slate-400">
-                      Saluran ini tidak menyertakan trek teks bawaan. Anda dapat memuat berkas .srt atau .vtt dari perangkat.
+                      Mode otomatis aktif. Jika stasiun TV menyertakan trek teks (CC), subtitle langsung muncul; jika tidak tersedia, Anda dapat memuat file .srt / .vtt.
                     </p>
                   )}
                 </div>
