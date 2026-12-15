@@ -1,7 +1,9 @@
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import net from 'net';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -13,6 +15,9 @@ interface ParsedChannel {
   number: string;
   name: string;
   category:
+    | 'TV Kabel'
+    | 'Malaysia & SG'
+    | 'Radio'
     | 'Film & Box Office'
     | 'Nasional'
     | 'Olahraga'
@@ -22,6 +27,8 @@ interface ParsedChannel {
     | 'Anak-Anak'
     | 'Internasional'
     | 'Daerah & Religi';
+  mediaType?: 'tv' | 'radio';
+  frequency?: string;
   country: string;
   language: string;
   quality: string;
@@ -34,7 +41,7 @@ interface ParsedChannel {
   scheduleTime: string;
   accentColor: string;
   monogram: string;
-  source: 'iptv-org' | 'custom';
+  source: 'iptv-org' | 'radio-browser' | 'custom';
 }
 
 const ACCENT_PALETTE = [
@@ -97,6 +104,13 @@ function mapCategory(
   defaultCountry: string
 ): ParsedChannel['category'] {
   const hay = `${groupTitle} ${name}`.toLowerCase();
+  if (
+    /\bradio\b/i.test(hay) ||
+    /\b\d+(?:\.\d+)?\s*(?:fm|am)\b/i.test(hay) ||
+    hay.includes('rri pro')
+  ) {
+    return 'Radio';
+  }
   if (
     hay.includes('sport') ||
     hay.includes('bola') ||
@@ -175,6 +189,27 @@ function mapCategory(
     return 'Film & Box Office';
   }
   if (
+    hay.includes('hbo') ||
+    hay.includes('warner') ||
+    hay.includes('axn') ||
+    hay.includes('kix') ||
+    hay.includes('hits') ||
+    hay.includes('thrill') ||
+    hay.includes('sony') ||
+    hay.includes('mtv') ||
+    hay.includes('hgtv') ||
+    hay.includes('tlc') ||
+    hay.includes('sooka') ||
+    hay.includes('my cinema') ||
+    hay.includes('bbc home') ||
+    hay.includes('bbc travel')
+  ) {
+    return 'TV Kabel';
+  }
+  if (defaultCountry === 'Malaysia' || defaultCountry === 'Singapura') {
+    return 'Malaysia & SG';
+  }
+  if (
     hay.includes('series') ||
     hay.includes('entertain') ||
     hay.includes('music') ||
@@ -244,7 +279,14 @@ function parseM3U(
       }
     } else if (!line.startsWith('#') && currentMeta) {
       const validUrl = validateExternalUrl(line);
-      if (validUrl && (line.includes('.m3u8') || line.includes('/play/') || line.includes('.mp4'))) {
+      const isSupportedMedia =
+        line.includes('.m3u8') ||
+        line.includes('/play/') ||
+        line.includes('.mp4') ||
+        line.includes('.mp3') ||
+        line.includes('.aac') ||
+        /\b(radio|\d+(?:\.\d+)?\s*(?:fm|am))\b/i.test(`${currentMeta.group} ${currentMeta.rawName}`);
+      if (validUrl && isSupportedMedia) {
         // Skip clearly geo-blocked entries unless from custom user playlist
         const isGeoBlocked = /\[Geo-blocked\]/i.test(currentMeta.rawName);
         if (options.source === 'custom' || !isGeoBlocked) {
@@ -257,30 +299,34 @@ function parseM3U(
 
           const idx = options.startIndex + results.length;
           const category = mapCategory(currentMeta.group, cleanName, options.country);
+          const isRadio = category === 'Radio' || line.includes('.mp3') || line.includes('.aac');
           results.push({
             id: `${options.source}-${idx}-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}`,
             number: String(idx).padStart(2, '0'),
             name: cleanName || 'Saluran TV',
             category,
+            mediaType: isRadio ? 'radio' : 'tv',
             country: options.country,
             language: options.language,
-            quality,
+            quality: isRadio ? 'Audio' : quality,
             streamUrl: line,
             referrer: currentMeta.referrer,
             userAgent: currentMeta.userAgent,
             preferProxy: line.startsWith('http://') || Boolean(currentMeta.referrer),
             currentProgram:
-              category === 'Film & Box Office'
-                ? 'Pemutaran Film Pilihan 24 Jam'
-                : category === 'Dokumenter & Alam'
-                  ? 'Dokumenter Sains, Alam & Satwa'
-                  : category === 'Anak-Anak'
-                    ? 'Kartun & Edukasi Anak'
-                    : category === 'Olahraga'
-                      ? 'Siaran Langsung Olahraga'
-                      : category === 'Berita'
-                        ? 'Laporan Berita Terkini'
-                        : 'Siaran Langsung 24 Jam',
+              category === 'Radio'
+                ? 'Siaran Radio Langsung 24 Jam'
+                : category === 'Film & Box Office'
+                  ? 'Pemutaran Film Pilihan 24 Jam'
+                  : category === 'Dokumenter & Alam'
+                    ? 'Dokumenter Sains, Alam & Satwa'
+                    : category === 'Anak-Anak'
+                      ? 'Kartun & Edukasi Anak'
+                      : category === 'Olahraga'
+                        ? 'Siaran Langsung Olahraga'
+                        : category === 'Berita'
+                          ? 'Laporan Berita Terkini'
+                          : 'Siaran Langsung 24 Jam',
             nextProgram: 'Program Pilihan Berikutnya',
             scheduleTime: /\[Not 24\/7\]/i.test(currentMeta.rawName) ? 'Terjadwal' : '24 Jam',
             accentColor: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
@@ -309,8 +355,14 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
   }
 
   try {
-    const [idRes, moviesRes, docRes, kidsRes, sportsRes] = await Promise.all([
+    const [idRes, myRes, sgRes, moviesRes, docRes, kidsRes, sportsRes] = await Promise.all([
       fetch('https://iptv-org.github.io/iptv/countries/id.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+      fetch('https://iptv-org.github.io/iptv/countries/my.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+      fetch('https://iptv-org.github.io/iptv/countries/sg.m3u', {
         signal: AbortSignal.timeout(7000),
       }),
       fetch('https://iptv-org.github.io/iptv/categories/movies.m3u', {
@@ -328,6 +380,8 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
     ]);
 
     const idText = idRes.ok ? await idRes.text() : '';
+    const myText = myRes.ok ? await myRes.text() : '';
+    const sgText = sgRes.ok ? await sgRes.text() : '';
     const moviesText = moviesRes.ok ? await moviesRes.text() : '';
     const docText = docRes.ok ? await docRes.text() : '';
     const kidsText = kidsRes.ok ? await kidsRes.text() : '';
@@ -337,15 +391,31 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Indonesia',
       language: 'Indonesia',
       source: 'iptv-org',
-      startIndex: 54,
+      startIndex: 89,
       limit: 60,
+    });
+
+    const myChannels = parseM3U(myText, {
+      country: 'Malaysia',
+      language: 'Melayu/EN',
+      source: 'iptv-org',
+      startIndex: 89 + idChannels.length,
+      limit: 15,
+    });
+
+    const sgChannels = parseM3U(sgText, {
+      country: 'Singapura',
+      language: 'English/ZH',
+      source: 'iptv-org',
+      startIndex: 89 + idChannels.length + myChannels.length,
+      limit: 15,
     });
 
     const movieChannels = parseM3U(moviesText, {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 54 + idChannels.length,
+      startIndex: 89 + idChannels.length + myChannels.length + sgChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -353,7 +423,8 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 54 + idChannels.length + movieChannels.length,
+      startIndex:
+        89 + idChannels.length + myChannels.length + sgChannels.length + movieChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -361,7 +432,13 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 54 + idChannels.length + movieChannels.length + docChannels.length,
+      startIndex:
+        89 +
+        idChannels.length +
+        myChannels.length +
+        sgChannels.length +
+        movieChannels.length +
+        docChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -369,16 +446,87 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 54 + idChannels.length + movieChannels.length + docChannels.length + kidsChannels.length,
+      startIndex:
+        89 +
+        idChannels.length +
+        myChannels.length +
+        sgChannels.length +
+        movieChannels.length +
+        docChannels.length +
+        kidsChannels.length,
       limit: 20,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
+    const radioRes = await fetch(
+      'https://de1.api.radio-browser.info/json/stations/bycountrycodeexact/ID?limit=35&order=clickcount&reverse=true&hidebroken=true',
+      { signal: AbortSignal.timeout(6000) }
+    ).catch(() => null);
+
+    const radioRaw = radioRes && radioRes.ok ? await radioRes.json().catch(() => []) : [];
+    const radioChannels: ParsedChannel[] = Array.isArray(radioRaw)
+      ? radioRaw
+          .filter(
+            (st: Record<string, unknown>) =>
+              st &&
+              st.lastcheckok === 1 &&
+              typeof st.url_resolved === 'string' &&
+              validateExternalUrl(st.url_resolved) &&
+              !/cnn indonesia/i.test(String(st.name || ''))
+          )
+          .slice(0, 22)
+          .map((st: Record<string, unknown>, rIdx: number) => {
+            const rawName = String(st.name || 'Radio FM').trim();
+            const streamUrl = String(st.url_resolved);
+            const codec = String(st.codec || '').toUpperCase();
+            const isHls = Number(st.hls) === 1 || streamUrl.includes('.m3u8');
+            const tags = String(st.tags || '')
+              .split(',')
+              .map((t) => t.trim())
+              .filter(Boolean)
+              .slice(0, 2)
+              .join(' · ');
+            const stateLabel = String(st.state || 'Indonesia').trim() || 'Indonesia';
+            const num =
+              89 +
+              idChannels.length +
+              myChannels.length +
+              sgChannels.length +
+              movieChannels.length +
+              docChannels.length +
+              kidsChannels.length +
+              sportsChannels.length +
+              rIdx;
+            return {
+              id: `radio-rb-${String(st.stationuuid || rIdx).slice(0, 14)}`,
+              number: String(num).padStart(2, '0'),
+              name: rawName,
+              category: 'Radio',
+              mediaType: 'radio',
+              frequency: stateLabel,
+              country: 'Indonesia',
+              language: 'Indonesia',
+              quality: isHls ? 'HLS Audio' : codec && codec !== 'UNKNOWN' ? codec : 'Audio',
+              streamUrl,
+              preferProxy: streamUrl.startsWith('http://'),
+              currentProgram: tags ? `Radio ${tags}` : `Siaran Radio ${stateLabel}`,
+              nextProgram: 'Streaming Audio 24 Jam',
+              scheduleTime: '24 Jam',
+              accentColor: ACCENT_PALETTE[num % ACCENT_PALETTE.length],
+              monogram: makeMonogram(rawName),
+              source: 'radio-browser',
+            };
+          })
+      : [];
+
     const combined = [
       ...idChannels,
+      ...myChannels,
+      ...sgChannels,
       ...movieChannels,
       ...docChannels,
       ...kidsChannels,
       ...sportsChannels,
+      ...radioChannels,
     ];
     if (combined.length > 0) {
       cachedIptvChannels = combined;
@@ -532,10 +680,63 @@ async function startServer() {
     }
   });
 
+  app.get('/api/audio-proxy', async (req, res) => {
+    const target = typeof req.query.url === 'string' ? req.query.url : '';
+    const valid = validateExternalUrl(target);
+    if (!valid) {
+      res.status(400).send('Invalid audio stream URL');
+      return;
+    }
+
+    const controller = new AbortController();
+    req.on('close', () => {
+      controller.abort();
+    });
+
+    try {
+      const upstream = await fetch(valid.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        },
+      });
+
+      if (!upstream.ok || !upstream.body) {
+        res.status(upstream.status || 502).send('Radio stream unavailable');
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-cache, no-store');
+
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as import('stream/web').ReadableStream
+      );
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502);
+        res.end();
+      });
+      nodeStream.pipe(res);
+    } catch {
+      if (!controller.signal.aborted) {
+        res.status(502).send('Radio proxy unreachable');
+      }
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -552,7 +753,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`BitTV server listening on http://0.0.0.0:${PORT}`);
   });
 }

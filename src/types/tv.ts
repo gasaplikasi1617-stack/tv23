@@ -1,5 +1,8 @@
 export type ChannelCategory =
   | 'Semua'
+  | 'TV Kabel'
+  | 'Malaysia & SG'
+  | 'Radio'
   | 'Film & Box Office'
   | 'Nasional'
   | 'Olahraga'
@@ -11,12 +14,15 @@ export type ChannelCategory =
   | 'Daerah & Religi';
 
 export type StreamMode = 'direct' | 'proxy';
+export type MediaType = 'tv' | 'radio';
 
 export interface Channel {
   id: string;
   number: string;
   name: string;
   category: Exclude<ChannelCategory, 'Semua'>;
+  mediaType?: MediaType;
+  frequency?: string;
   country: string;
   language: string;
   quality: string;
@@ -30,7 +36,7 @@ export interface Channel {
   scheduleTime: string;
   accentColor: string;
   monogram: string;
-  source: 'curated' | 'iptv-org' | 'custom';
+  source: 'curated' | 'iptv-org' | 'radio-browser' | 'custom';
 }
 
 export interface FeaturedHighlight {

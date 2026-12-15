@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  Compass,
+  EyeOff,
   Heart,
   Home,
   ListPlus,
   Maximize2,
+  Radio,
   RefreshCw,
   Search,
   Server,
@@ -28,10 +29,13 @@ import type {
 } from './types/tv';
 
 type FilterTab = ChannelCategory | 'Favorit';
-type MobileTab = 'beranda' | 'saluran' | 'favorit' | 'playlist';
+type MobileTab = 'beranda' | 'radio' | 'favorit' | 'playlist';
 
 const CATEGORIES: FilterTab[] = [
   'Semua',
+  'TV Kabel',
+  'Malaysia & SG',
+  'Radio',
   'Film & Box Office',
   'Dokumenter & Alam',
   'Anak-Anak',
@@ -112,11 +116,16 @@ export default function App() {
   const [isLoadingRemote, setIsLoadingRemote] = useState(false);
   const [isPlaylistOpen, setIsPlaylistOpen] = useState(false);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+  const [isScreenOff, setIsScreenOff] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('beranda');
   const [copiedShare, setCopiedShare] = useState(false);
 
   const handleToggleFullscreen = useCallback((force?: boolean) => {
     setIsPlayerFullscreen((prev) => (typeof force === 'boolean' ? force : !prev));
+  }, []);
+
+  const handleToggleScreenOff = useCallback((force?: boolean) => {
+    setIsScreenOff((prev) => (typeof force === 'boolean' ? force : !prev));
   }, []);
 
   const loadDirectory = async () => {
@@ -277,7 +286,7 @@ export default function App() {
             Bit<span className="text-[#EF233C]">TV</span>
           </a>
 
-          {/* Zone 2: 4 Clean Single-Line Nav Links */}
+          {/* Zone 2: 5 Clean Single-Line Nav Links */}
           <nav
             aria-label="Navigasi utama"
             className="hidden items-center gap-6 text-sm font-medium text-slate-300 lg:flex"
@@ -291,24 +300,31 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => jumpToCatalog('TV Kabel')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
+            >
+              TV Kabel
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToCatalog('Malaysia & SG')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
+            >
+              Malaysia &amp; SG
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToCatalog('Radio')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
+            >
+              Radio FM
+            </button>
+            <button
+              type="button"
               onClick={() => jumpToCatalog('Film & Box Office')}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
             >
               Film Box Office
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog('Dokumenter & Alam')}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-            >
-              Dokumenter
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog('Anak-Anak')}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-white hover:underline underline-offset-4"
-            >
-              Anak-Anak
             </button>
           </nav>
 
@@ -322,14 +338,16 @@ export default function App() {
         </div>
       </header>
 
-      {/* Edge-to-Edge Full-Width TV Screen Stage */}
-      <section ref={playerSectionRef} aria-label="Pemutar siaran TV" className="w-full border-b border-white/8 bg-black">
+      {/* Edge-to-Edge Full-Width TV & Radio Stage */}
+      <section ref={playerSectionRef} aria-label="Pemutar siaran TV dan Radio" className="w-full border-b border-white/8 bg-black">
         <LiveTVPlayer
           channel={activeChannel}
           channels={allChannels}
           streamMode={streamMode}
           isFullscreen={isPlayerFullscreen}
+          isScreenOff={isScreenOff}
           onToggleFullscreen={handleToggleFullscreen}
+          onToggleScreenOff={handleToggleScreenOff}
           onChangeStreamMode={setStreamMode}
           onSelectChannel={handleSelectChannel}
           onPrevChannel={() => handleZap(-1)}
@@ -350,10 +368,12 @@ export default function App() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs text-slate-400">
                   <span className="font-mono text-[#EF233C] tabular-nums">
-                    CH {activeChannel.number}
+                    {activeChannel.mediaType === 'radio' || activeChannel.category === 'Radio'
+                      ? `RADIO ${activeChannel.number}`
+                      : `CH ${activeChannel.number}`}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{activeChannel.category}</span>
+                  <span>{activeChannel.frequency || activeChannel.category}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono">{activeChannel.quality}</span>
                   <span aria-hidden="true">·</span>
@@ -379,6 +399,15 @@ export default function App() {
                 >
                   <Maximize2 className="h-4 w-4" />
                   <span>Layar Penuh</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsScreenOff(true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-[#13151C] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <EyeOff className="h-4 w-4" />
+                  <span>Mode Layar Off</span>
                 </button>
 
                 <button
@@ -450,10 +479,10 @@ export default function App() {
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
                   <h2 id="katalog-heading" className="font-display text-lg font-semibold text-white">
-                    Daftar Saluran TV Gratis
+                    Daftar Saluran TV &amp; Radio Gratis
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                    {filteredChannels.length} saluran tersedia · Siaran publik &amp; IPTV resmi
+                    {filteredChannels.length} saluran tersedia · Siaran TV, Radio FM &amp; audio layar off
                   </p>
                 </div>
 
@@ -464,8 +493,8 @@ export default function App() {
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Cari saluran TV..."
-                      aria-label="Cari saluran TV"
+                      placeholder="Cari saluran TV atau radio..."
+                      aria-label="Cari saluran TV atau radio"
                       className="min-h-[44px] w-full rounded-xl border border-white/10 bg-[#13151C] pl-10 pr-8 text-sm text-white placeholder:text-slate-500 focus:border-[#EF233C] focus:outline-none"
                     />
                     {searchQuery && (
@@ -658,15 +687,15 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setMobileTab('saluran');
-              jumpToCatalog('Semua');
+              setMobileTab('radio');
+              jumpToCatalog('Radio');
             }}
             className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-              mobileTab === 'saluran' ? 'text-[#EF233C]' : 'text-slate-400'
+              mobileTab === 'radio' ? 'text-[#EF233C]' : 'text-slate-400'
             }`}
           >
-            <Compass className="h-5 w-5" />
-            <span>Saluran</span>
+            <Radio className="h-5 w-5" />
+            <span>Radio</span>
           </button>
 
           <button

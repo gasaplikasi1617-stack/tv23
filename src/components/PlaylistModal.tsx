@@ -108,17 +108,19 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
       setError('Masukkan nama saluran dan tautan stream http/https (.m3u8) yang valid.');
       return;
     }
+    const isAudioUrl = /\.(mp3|aac|ogg|opus)(\?|$)/i.test(trimmedUrl);
     const customChannel: Channel = {
       id: `custom-single-${Date.now()}`,
       number: '99',
       name: trimmedName,
-      category: 'Hiburan',
+      category: isAudioUrl ? 'Radio' : 'Hiburan',
+      mediaType: isAudioUrl ? 'radio' : 'tv',
       country: 'Kustom',
       language: 'Multi',
-      quality: 'HD',
+      quality: isAudioUrl ? 'Audio' : 'HD',
       streamUrl: trimmedUrl,
       preferProxy: trimmedUrl.startsWith('http://'),
-      currentProgram: 'Saluran Kustom Pengguna',
+      currentProgram: isAudioUrl ? 'Siaran Radio Kustom' : 'Saluran Kustom Pengguna',
       nextProgram: 'Siaran Langsung',
       scheduleTime: '24 Jam',
       accentColor: '#EF233C',

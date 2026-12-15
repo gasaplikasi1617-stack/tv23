@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   ChevronLeft,
   ChevronRight,
+  EyeOff,
+  Headphones,
   List,
   Maximize2,
   Minimize2,
@@ -10,9 +12,11 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Radio,
   RefreshCw,
   Server,
   Subtitles,
+  Sun,
   Tv,
   Upload,
   Volume2,
@@ -27,7 +31,9 @@ interface LiveTVPlayerProps {
   channels?: Channel[];
   streamMode: StreamMode;
   isFullscreen: boolean;
+  isScreenOff: boolean;
   onToggleFullscreen: (force?: boolean) => void;
+  onToggleScreenOff: (force?: boolean) => void;
   onChangeStreamMode: (mode: StreamMode) => void;
   onSelectChannel?: (channel: Channel) => void;
   onPrevChannel: () => void;
@@ -54,7 +60,9 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   channels = [],
   streamMode,
   isFullscreen,
+  isScreenOff,
   onToggleFullscreen,
+  onToggleScreenOff,
   onChangeStreamMode,
   onSelectChannel,
   onPrevChannel,
@@ -62,9 +70,16 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const autoRetriedProxyRef = useRef(false);
+  const userPausedRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
+
+  const isRadio =
+    channel.mediaType === 'radio' || channel.category === 'Radio';
+  const isHlsStream =
+    channel.streamUrl.toLowerCase().includes('.m3u8') || !isRadio;
 
   const [status, setStatus] = useState<PlayerStatus>('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -83,6 +98,15 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     }
   });
   const autoSubtitleRef = useRef(autoSubtitle);
+  const [backgroundAudio, setBackgroundAudio] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('bittv_bg_audio_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const backgroundAudioRef = useRef(backgroundAudio);
   const [customSubtitles, setCustomSubtitles] = useState<SubtitleCue[]>([]);
   const [customSubtitleName, setCustomSubtitleName] = useState<string>('');
   const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
@@ -94,12 +118,22 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [showChannelDrawer, setShowChannelDrawer] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [clockText, setClockText] = useState<string>(() =>
+    new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+  );
 
   const effectiveMode: StreamMode =
     streamMode === 'proxy' || channel.preferProxy ? 'proxy' : 'direct';
 
+  const getActiveMediaElement = useCallback((): HTMLMediaElement | null => {
+    return isRadio ? audioRef.current : videoRef.current;
+  }, [isRadio]);
+
   const buildPlaybackUrl = (rawUrl: string, mode: StreamMode): string => {
     if (mode === 'direct') return rawUrl;
+    if (isRadio && !rawUrl.toLowerCase().includes('.m3u8')) {
+      return `/api/audio-proxy?url=${encodeURIComponent(rawUrl)}`;
+    }
     const params = new URLSearchParams({ url: rawUrl });
     if (channel.referrer) params.set('ref', channel.referrer);
     if (channel.userAgent) params.set('ua', channel.userAgent);
@@ -114,6 +148,27 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       // Ignore storage error
     }
   }, [autoSubtitle]);
+
+  useEffect(() => {
+    backgroundAudioRef.current = backgroundAudio;
+    try {
+      localStorage.setItem('bittv_bg_audio_v1', String(backgroundAudio));
+    } catch {
+      // Ignore storage error
+    }
+  }, [backgroundAudio]);
+
+  useEffect(() => {
+    if (!isScreenOff) return;
+    const updateClock = () => {
+      setClockText(
+        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      );
+    };
+    updateClock();
+    const t = window.setInterval(updateClock, 15000);
+    return () => window.clearInterval(t);
+  }, [isScreenOff]);
 
   const pickPreferredSubtitleIndex = (tracks: SubtitleTrackOption[]): number => {
     if (tracks.length === 0) return -1;
@@ -135,11 +190,26 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 
   useEffect(() => {
     autoRetriedProxyRef.current = false;
+    userPausedRef.current = false;
   }, [channel.id]);
 
+  // Main media loader for both TV (<video>) and Radio (<audio>)
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    const audio = audioRef.current;
+    const media: HTMLMediaElement | null = isRadio ? audio : video;
+    if (!media) return;
+
+    // Ensure inactive media element is stopped
+    if (isRadio && video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } else if (!isRadio && audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
 
     setStatus('loading');
     setErrorMessage('');
@@ -159,8 +229,8 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     let cancelled = false;
 
     const tryNativePlayback = () => {
-      video.src = playbackUrl;
-      video
+      media.src = playbackUrl;
+      media
         .play()
         .then(() => {
           if (!cancelled) setStatus('playing');
@@ -172,45 +242,52 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         });
     };
 
-    if (Hls.isSupported()) {
+    if (isRadio && !isHlsStream) {
+      // Direct MP3 / AAC / Icecast radio stream via native <audio> for lock-screen support
+      tryNativePlayback();
+    } else if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
         backBufferLength: 30,
         maxBufferLength: 20,
-        enableWebVTT: true,
-        enableCEA708Captions: true,
+        enableWebVTT: !isRadio,
+        enableCEA708Captions: !isRadio,
       });
       hls.subtitleDisplay = false;
       hlsRef.current = hls;
 
       hls.loadSource(playbackUrl);
-      hls.attachMedia(video);
+      hls.attachMedia(media);
 
-      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
-        if (cancelled) return;
-        const tracks: SubtitleTrackOption[] = (data.subtitleTracks || []).map((t, idx) => ({
-          index: idx,
-          name: t.name || t.lang || `Subtitle ${idx + 1}`,
-          lang: t.lang || '',
-        }));
-        setSubtitleTracks(tracks);
-        if (autoSubtitleRef.current && tracks.length > 0) {
-          const preferredIdx = pickPreferredSubtitleIndex(tracks);
-          hls.subtitleTrack = preferredIdx;
-          setSelectedSubtitleTrack(preferredIdx);
-        }
-      });
+      if (!isRadio) {
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+          if (cancelled) return;
+          const tracks: SubtitleTrackOption[] = (data.subtitleTracks || []).map((t, idx) => ({
+            index: idx,
+            name: t.name || t.lang || `Subtitle ${idx + 1}`,
+            lang: t.lang || '',
+          }));
+          setSubtitleTracks(tracks);
+          if (autoSubtitleRef.current && tracks.length > 0) {
+            const preferredIdx = pickPreferredSubtitleIndex(tracks);
+            hls.subtitleTrack = preferredIdx;
+            setSelectedSubtitleTrack(preferredIdx);
+          }
+        });
+      }
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         if (cancelled) return;
-        const levelOpts: QualityOption[] = data.levels.map((lvl, idx) => ({
-          index: idx,
-          label: lvl.height ? `${lvl.height}p` : `Stream ${idx + 1}`,
-        }));
-        setQualities(levelOpts);
+        if (!isRadio) {
+          const levelOpts: QualityOption[] = data.levels.map((lvl, idx) => ({
+            index: idx,
+            label: lvl.height ? `${lvl.height}p` : `Stream ${idx + 1}`,
+          }));
+          setQualities(levelOpts);
+        }
 
-        video
+        media
           .play()
           .then(() => {
             if (!cancelled) setStatus('playing');
@@ -234,16 +311,18 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           }
           setStatus('error');
           setErrorMessage(
-            'Siaran sedang offline, dibatasi wilayah, atau server sumber tidak merespons.'
+            isRadio
+              ? 'Siaran radio sedang offline atau server tidak merespons.'
+              : 'Siaran sedang offline, dibatasi wilayah, atau server sumber tidak merespons.'
           );
           hls.destroy();
         }
       });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    } else if (media.canPlayType('application/vnd.apple.mpegurl')) {
       tryNativePlayback();
     } else {
       setStatus('error');
-      setErrorMessage('Browser Anda tidak mendukung pemutaran siaran HLS.');
+      setErrorMessage('Browser Anda tidak mendukung pemutaran siaran ini.');
     }
 
     return () => {
@@ -253,14 +332,113 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [channel.id, channel.streamUrl, effectiveMode, reloadKey]);
+  }, [channel.id, channel.streamUrl, isRadio, isHlsStream, effectiveMode, reloadKey]);
 
+  // Keep volume & mute synchronized across both <video> and <audio>
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = isMuted;
-    video.volume = volume;
+    if (videoRef.current) {
+      videoRef.current.muted = isMuted;
+      videoRef.current.volume = volume;
+    }
+    if (audioRef.current) {
+      audioRef.current.muted = isMuted;
+      audioRef.current.volume = volume;
+    }
   }, [isMuted, volume]);
+
+  // Media Session API for lock-screen & screen-off playback controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+
+    try {
+      ms.metadata = new MediaMetadata({
+        title: channel.name,
+        artist: channel.frequency
+          ? `${channel.frequency} · ${channel.currentProgram}`
+          : channel.currentProgram,
+        album: isRadio ? 'BitTV Radio Live' : 'BitTV Live',
+        artwork: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      });
+    } catch {
+      // Ignore MediaMetadata failures on unsupported browsers
+    }
+
+    ms.playbackState = status === 'playing' ? 'playing' : status === 'paused' ? 'paused' : 'none';
+
+    const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Ignore unsupported MediaSession action
+      }
+    };
+
+    safeSetHandler('play', () => {
+      userPausedRef.current = false;
+      const m = getActiveMediaElement();
+      m?.play().then(() => setStatus('playing')).catch(() => {});
+    });
+    safeSetHandler('pause', () => {
+      userPausedRef.current = true;
+      const m = getActiveMediaElement();
+      m?.pause();
+      setStatus('paused');
+    });
+    safeSetHandler('stop', () => {
+      userPausedRef.current = true;
+      const m = getActiveMediaElement();
+      m?.pause();
+      setStatus('paused');
+    });
+    safeSetHandler('previoustrack', () => onPrevChannel());
+    safeSetHandler('nexttrack', () => onNextChannel());
+
+    return () => {
+      safeSetHandler('play', null);
+      safeSetHandler('pause', null);
+      safeSetHandler('stop', null);
+      safeSetHandler('previoustrack', null);
+      safeSetHandler('nexttrack', null);
+    };
+  }, [
+    channel.name,
+    channel.frequency,
+    channel.currentProgram,
+    isRadio,
+    status,
+    getActiveMediaElement,
+    onPrevChannel,
+    onNextChannel,
+  ]);
+
+  // Background / screen-off visibility resilience
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const media = getActiveMediaElement();
+      if (!media) return;
+
+      if (document.visibilityState === 'hidden') {
+        if (hlsRef.current && !isRadio && backgroundAudioRef.current && selectedQuality === -1) {
+          // Drop to lowest bandwidth level while screen is off to save battery & data
+          hlsRef.current.currentLevel = 0;
+        }
+        if (backgroundAudioRef.current && !userPausedRef.current && media.paused && status === 'playing') {
+          media.play().catch(() => {});
+        }
+      } else {
+        if (hlsRef.current && !isRadio) {
+          hlsRef.current.currentLevel = selectedQuality;
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [getActiveMediaElement, isRadio, selectedQuality, status]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -274,7 +452,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   }, [onToggleFullscreen]);
 
   useEffect(() => {
-    if (!isFullscreen) {
+    if (!isFullscreen && !isScreenOff) {
       setShowChannelDrawer(false);
       document.body.style.overflow = '';
       return;
@@ -283,7 +461,9 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (showChannelDrawer) {
+        if (isScreenOff) {
+          onToggleScreenOff(false);
+        } else if (showChannelDrawer) {
           setShowChannelDrawer(false);
         } else {
           exitFullscreen();
@@ -301,14 +481,14 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       document.body.style.overflow = '';
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isFullscreen, showChannelDrawer]);
+  }, [isFullscreen, isScreenOff, showChannelDrawer]);
 
   const scheduleHideControls = () => {
     setShowControls(true);
     if (hideTimerRef.current) {
       window.clearTimeout(hideTimerRef.current);
     }
-    if (status === 'playing' && !showChannelDrawer && !showSubtitleMenu) {
+    if (status === 'playing' && !isRadio && !showChannelDrawer && !showSubtitleMenu) {
       hideTimerRef.current = window.setTimeout(() => {
         setShowControls(false);
       }, 3000);
@@ -320,10 +500,14 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
-  }, [status, isFullscreen, showChannelDrawer, showSubtitleMenu]);
+  }, [status, isRadio, isFullscreen, showChannelDrawer, showSubtitleMenu]);
 
   // Sync embedded HLS/TextTrack cues or uploaded SRT/VTT cues to activeSubtitleText
   useEffect(() => {
+    if (isRadio) {
+      setActiveSubtitleText('');
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
 
@@ -426,7 +610,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         item.track.removeEventListener('cuechange', item.fn);
       }
     };
-  }, [selectedSubtitleTrack, customSubtitles, subtitleOffsetSec]);
+  }, [isRadio, selectedSubtitleTrack, customSubtitles, subtitleOffsetSec]);
 
   useEffect(() => {
     if (sleepMinutes <= 0) {
@@ -438,7 +622,8 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       setSleepRemainingSec((prev) => {
         if (prev <= 1) {
           window.clearInterval(interval);
-          videoRef.current?.pause();
+          userPausedRef.current = true;
+          getActiveMediaElement()?.pause();
           setStatus('paused');
           setSleepMinutes(0);
           return 0;
@@ -447,18 +632,36 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [sleepMinutes]);
+  }, [sleepMinutes, getActiveMediaElement]);
 
   const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      video
+    const media = getActiveMediaElement();
+    if (!media) return;
+    if (media.paused) {
+      userPausedRef.current = false;
+      media
         .play()
         .then(() => setStatus('playing'))
         .catch(() => {});
     } else {
-      video.pause();
+      userPausedRef.current = true;
+      media.pause();
+      setStatus('paused');
+    }
+  };
+
+  const handleMediaPaused = () => {
+    // If browser auto-paused when screen turned off / tab hidden, attempt instant resume
+    if (
+      document.visibilityState === 'hidden' &&
+      backgroundAudioRef.current &&
+      !userPausedRef.current
+    ) {
+      const media = getActiveMediaElement();
+      media?.play().catch(() => {});
+      return;
+    }
+    if (status !== 'error') {
       setStatus('paused');
     }
   };
@@ -530,6 +733,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   };
 
   const togglePiP = async () => {
+    if (isRadio) return;
     const video = videoRef.current;
     if (!video || !document.pictureInPictureEnabled) return;
     try {
@@ -566,6 +770,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           : 'group relative aspect-video w-full max-h-[78vh] overflow-hidden bg-black'
       }
     >
+      {/* Video Element (Active for TV Channels) */}
       <video
         ref={videoRef}
         playsInline
@@ -575,19 +780,100 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         }}
         onDoubleClick={toggleFullscreen}
         onPlaying={() => setStatus('playing')}
-        onPause={() => {
-          if (status !== 'error') setStatus('paused');
-        }}
+        onPause={handleMediaPaused}
         onWaiting={() => {
           if (status === 'playing') setStatus('loading');
         }}
-        className="h-full w-full cursor-pointer bg-black object-contain"
+        className={`h-full w-full cursor-pointer bg-black object-contain ${
+          isRadio ? 'hidden' : 'block'
+        }`}
       />
+
+      {/* Dedicated Audio Element (Active for Radio Stations — natively plays with phone screen locked) */}
+      <audio
+        ref={audioRef}
+        onPlaying={() => setStatus('playing')}
+        onPause={handleMediaPaused}
+        onWaiting={() => {
+          if (status === 'playing') setStatus('loading');
+        }}
+        onError={() => {
+          if (!isRadio) return;
+          if (effectiveMode === 'direct' && !autoRetriedProxyRef.current) {
+            autoRetriedProxyRef.current = true;
+            onChangeStreamMode('proxy');
+            return;
+          }
+          setStatus('error');
+          setErrorMessage('Siaran radio sedang offline atau tidak dapat diakses.');
+        }}
+        className="hidden"
+      />
+
+      {/* Dedicated Radio Studio Visual Stage */}
+      {isRadio && (
+        <div
+          onClick={() => {
+            scheduleHideControls();
+            togglePlay();
+          }}
+          className="relative flex h-full w-full cursor-pointer flex-col items-center justify-center overflow-hidden bg-[#0B0D13] px-6 text-center"
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-30"
+            style={{
+              background: `radial-gradient(circle at 50% 45%, ${channel.accentColor}, transparent 68%)`,
+            }}
+          />
+
+          <div className="relative z-10 flex flex-col items-center">
+            <div
+              className="flex h-20 w-20 items-center justify-center rounded-2xl border border-white/15 font-mono text-lg font-bold text-white shadow-2xl sm:h-24 sm:w-24 sm:text-xl"
+              style={{ backgroundColor: channel.accentColor }}
+            >
+              {channel.monogram}
+            </div>
+
+            <div className="mt-4 flex items-center gap-2 text-xs font-medium text-slate-300">
+              <Radio className="h-3.5 w-3.5 text-[#EF233C]" />
+              <span className="font-mono">{channel.frequency || 'FM Online'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{channel.quality}</span>
+              <span aria-hidden="true">·</span>
+              <span>Mode Layar Off Siap</span>
+            </div>
+
+            <h2 className="mt-1.5 font-display text-xl font-bold text-white sm:text-3xl">
+              {channel.name}
+            </h2>
+            <p className="mt-1 max-w-lg text-xs text-slate-300 sm:text-sm">
+              {channel.currentProgram}
+            </p>
+
+            {/* Live Audio Equalizer Bars */}
+            <div className="mt-5 flex h-6 items-end gap-1" aria-hidden="true">
+              {[0.45, 0.9, 0.6, 1, 0.5, 0.85, 0.4, 0.75, 0.55].map((scale, i) => (
+                <span
+                  key={i}
+                  className={`w-1 rounded-full bg-[#EF233C] transition-all duration-300 ${
+                    status === 'playing' ? 'animate-pulse' : 'opacity-30'
+                  }`}
+                  style={{
+                    height: status === 'playing' ? `${Math.round(scale * 22)}px` : '5px',
+                    animationDelay: `${i * 110}ms`,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Top Overlay Scrim: Active Channel Identity & Real Streaming Status */}
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-4 bg-gradient-to-b from-black/85 via-black/40 to-transparent px-4 py-3.5 transition-opacity duration-200 ${
-          showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0'
+          showControls || status !== 'playing' || isRadio ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div className="min-w-0 flex items-center gap-3">
@@ -600,7 +886,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs text-slate-400 tabular-nums">
-                CH {channel.number}
+                {isRadio ? 'RADIO' : `CH ${channel.number}`}
               </span>
               <span aria-hidden="true" className="text-slate-600">
                 ·
@@ -617,7 +903,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
           {status === 'playing' && (
             <span className="inline-flex items-center gap-1.5 text-white">
               <span className="h-2 w-2 rounded-full bg-[#EF233C] animate-pulse" />
-              LIVE
+              {isRadio ? 'ON AIR' : 'LIVE'}
             </span>
           )}
           {sleepRemainingSec > 0 && (
@@ -674,7 +960,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       {status === 'error' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0D0F15]/95 p-6 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-slate-300">
-            <Tv className="h-6 w-6" />
+            {isRadio ? <Radio className="h-6 w-6" /> : <Tv className="h-6 w-6" />}
           </div>
           <h3 className="mt-3 font-display text-base font-semibold text-white">
             Siaran Tidak Tersedia Saat Ini
@@ -715,7 +1001,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       )}
 
       {/* Live Subtitle Display Overlay */}
-      {activeSubtitleText && status !== 'error' && (
+      {!isRadio && activeSubtitleText && status !== 'error' && (
         <div
           aria-live="polite"
           className={`pointer-events-none absolute inset-x-4 z-10 flex justify-center transition-all duration-200 ${
@@ -739,7 +1025,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
       {/* Bottom Broadcast Control Bar */}
       <div
         className={`absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 py-2.5 transition-opacity duration-200 sm:px-4 ${
-          showControls || status !== 'playing' ? 'opacity-100' : 'opacity-0'
+          showControls || status !== 'playing' || isRadio ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div className="flex items-center gap-1 sm:gap-2">
@@ -803,7 +1089,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
-          {qualities.length > 1 && (
+          {!isRadio && qualities.length > 1 && (
             <select
               value={selectedQuality}
               onChange={(e) => handleQualityChange(Number(e.target.value))}
@@ -819,188 +1105,217 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             </select>
           )}
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowSubtitleMenu((v) => !v)}
-              title="Pengaturan Subtitle (CC)"
-              aria-label="Pengaturan Subtitle"
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors hover:bg-white/10 ${
-                selectedSubtitleTrack !== -1 || autoSubtitle
-                  ? 'text-[#EF233C]'
-                  : 'text-slate-200 hover:text-white'
-              }`}
-            >
-              <Subtitles className="h-4 w-4" />
-              <span className="hidden font-mono sm:inline">
-                {selectedSubtitleTrack !== -1 ? 'CC' : autoSubtitle ? 'CC Auto' : 'CC'}
-              </span>
-            </button>
-
-            {showSubtitleMenu && (
-              <div
-                role="dialog"
-                aria-label="Menu Subtitle"
-                className="absolute bottom-12 right-0 z-30 w-72 rounded-2xl border border-white/15 bg-[#11131A]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
+          {/* Subtitle Controls (TV only) */}
+          {!isRadio && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSubtitleMenu((v) => !v)}
+                title="Pengaturan Subtitle (CC)"
+                aria-label="Pengaturan Subtitle"
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors hover:bg-white/10 ${
+                  selectedSubtitleTrack !== -1 || autoSubtitle
+                    ? 'text-[#EF233C]'
+                    : 'text-slate-200 hover:text-white'
+                }`}
               >
-                <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                  <span className="font-display text-xs font-semibold text-white">
-                    Subtitle / Teks Siaran
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowSubtitleMenu(false)}
-                    aria-label="Tutup menu subtitle"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
+                <Subtitles className="h-4 w-4" />
+                <span className="hidden font-mono sm:inline">
+                  {selectedSubtitleTrack !== -1 ? 'CC' : autoSubtitle ? 'CC Auto' : 'CC'}
+                </span>
+              </button>
 
-                {/* Auto Subtitle Toggle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !autoSubtitle;
-                    setAutoSubtitle(next);
-                    if (next && selectedSubtitleTrack === -1 && subtitleTracks.length > 0) {
-                      const idx = pickPreferredSubtitleIndex(subtitleTracks);
-                      handleSelectSubtitleTrack(idx);
-                    } else if (!next && selectedSubtitleTrack >= 0) {
-                      handleSelectSubtitleTrack(-1);
-                    }
-                  }}
-                  className="mt-2.5 flex min-h-[38px] w-full items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08]"
+              {showSubtitleMenu && (
+                <div
+                  role="dialog"
+                  aria-label="Menu Subtitle"
+                  className="absolute bottom-12 right-0 z-30 w-72 rounded-2xl border border-white/15 bg-[#11131A]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
                 >
-                  <span>Aktifkan Subtitle Otomatis</span>
-                  <span
-                    className={`font-mono text-[10px] font-semibold ${
-                      autoSubtitle ? 'text-[#EF233C]' : 'text-slate-400'
-                    }`}
-                  >
-                    {autoSubtitle ? 'AKTIF' : 'MATI'}
-                  </span>
-                </button>
-
-                <div className="mt-2 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectSubtitleTrack(-1)}
-                    className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                      selectedSubtitleTrack === -1
-                        ? 'bg-[#EF233C]/20 text-white'
-                        : 'text-slate-300 hover:bg-white/5'
-                    }`}
-                  >
-                    <span>Mati (Off)</span>
-                    {selectedSubtitleTrack === -1 && (
-                      <span className="font-mono text-[10px] text-[#EF233C]">Aktif</span>
-                    )}
-                  </button>
-
-                  {subtitleTracks.map((t) => (
-                    <button
-                      key={t.index}
-                      type="button"
-                      onClick={() => handleSelectSubtitleTrack(t.index)}
-                      className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                        selectedSubtitleTrack === t.index
-                          ? 'bg-[#EF233C]/20 text-white'
-                          : 'text-slate-300 hover:bg-white/5'
-                      }`}
-                    >
-                      <span className="truncate">{t.name}</span>
-                      {t.lang && (
-                        <span className="font-mono text-[10px] uppercase text-slate-400">
-                          {t.lang}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-
-                  {customSubtitles.length > 0 && (
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <span className="font-display text-xs font-semibold text-white">
+                      Subtitle / Teks Siaran
+                    </span>
                     <button
                       type="button"
-                      onClick={() => handleSelectSubtitleTrack(-2)}
-                      className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                        selectedSubtitleTrack === -2
-                          ? 'bg-[#EF233C]/20 text-white'
-                          : 'text-slate-300 hover:bg-white/5'
-                      }`}
+                      onClick={() => setShowSubtitleMenu(false)}
+                      aria-label="Tutup menu subtitle"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
                     >
-                      <span className="truncate">{customSubtitleName || 'File Subtitle'}</span>
-                      <span className="font-mono text-[10px] text-slate-400">SRT/VTT</span>
+                      <X className="h-4 w-4" />
                     </button>
-                  )}
-
-                  {subtitleTracks.length === 0 && customSubtitles.length === 0 && (
-                    <p className="px-2 py-1.5 text-[11px] leading-relaxed text-slate-400">
-                      Mode otomatis aktif. Jika stasiun TV menyertakan trek teks (CC), subtitle langsung muncul; jika tidak tersedia, Anda dapat memuat file .srt / .vtt.
-                    </p>
-                  )}
-                </div>
-
-                {/* Subtitle Size & Sync Controls */}
-                <div className="mt-3 border-t border-white/10 pt-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-400">Ukuran Teks</span>
-                    <div className="flex gap-1">
-                      {(['sm', 'md', 'lg'] as SubtitleSize[]).map((sz) => (
-                        <button
-                          key={sz}
-                          type="button"
-                          onClick={() => setSubtitleSize(sz)}
-                          className={`rounded-md px-2 py-1 text-[11px] font-medium ${
-                            subtitleSize === sz
-                              ? 'bg-white/15 text-white'
-                              : 'text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {sz === 'sm' ? 'Kecil' : sz === 'md' ? 'Sedang' : 'Besar'}
-                        </button>
-                      ))}
-                    </div>
                   </div>
 
-                  {selectedSubtitleTrack === -2 && (
-                    <div className="mt-2 flex items-center justify-between">
-                      <span className="text-[11px] text-slate-400">Sinkron Waktu</span>
-                      <div className="flex items-center gap-1 font-mono text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setSubtitleOffsetSec((o) => Number((o - 0.5).toFixed(1)))}
-                          className="rounded bg-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/20"
-                        >
-                          -0.5s
-                        </button>
-                        <span className="w-10 text-center text-slate-300 tabular-nums">
-                          {subtitleOffsetSec > 0 ? `+${subtitleOffsetSec}s` : `${subtitleOffsetSec}s`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSubtitleOffsetSec((o) => Number((o + 0.5).toFixed(1)))}
-                          className="rounded bg-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/20"
-                        >
-                          +0.5s
-                        </button>
+                  {/* Auto Subtitle Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !autoSubtitle;
+                      setAutoSubtitle(next);
+                      if (next && selectedSubtitleTrack === -1 && subtitleTracks.length > 0) {
+                        const idx = pickPreferredSubtitleIndex(subtitleTracks);
+                        handleSelectSubtitleTrack(idx);
+                      } else if (!next && selectedSubtitleTrack >= 0) {
+                        handleSelectSubtitleTrack(-1);
+                      }
+                    }}
+                    className="mt-2.5 flex min-h-[38px] w-full items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08]"
+                  >
+                    <span>Aktifkan Subtitle Otomatis</span>
+                    <span
+                      className={`font-mono text-[10px] font-semibold ${
+                        autoSubtitle ? 'text-[#EF233C]' : 'text-slate-400'
+                      }`}
+                    >
+                      {autoSubtitle ? 'AKTIF' : 'MATI'}
+                    </span>
+                  </button>
+
+                  <div className="mt-2 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSubtitleTrack(-1)}
+                      className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                        selectedSubtitleTrack === -1
+                          ? 'bg-[#EF233C]/20 text-white'
+                          : 'text-slate-300 hover:bg-white/5'
+                      }`}
+                    >
+                      <span>Mati (Off)</span>
+                      {selectedSubtitleTrack === -1 && (
+                        <span className="font-mono text-[10px] text-[#EF233C]">Aktif</span>
+                      )}
+                    </button>
+
+                    {subtitleTracks.map((t) => (
+                      <button
+                        key={t.index}
+                        type="button"
+                        onClick={() => handleSelectSubtitleTrack(t.index)}
+                        className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                          selectedSubtitleTrack === t.index
+                            ? 'bg-[#EF233C]/20 text-white'
+                            : 'text-slate-300 hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="truncate">{t.name}</span>
+                        {t.lang && (
+                          <span className="font-mono text-[10px] uppercase text-slate-400">
+                            {t.lang}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+
+                    {customSubtitles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSubtitleTrack(-2)}
+                        className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                          selectedSubtitleTrack === -2
+                            ? 'bg-[#EF233C]/20 text-white'
+                            : 'text-slate-300 hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="truncate">{customSubtitleName || 'File Subtitle'}</span>
+                        <span className="font-mono text-[10px] text-slate-400">SRT/VTT</span>
+                      </button>
+                    )}
+
+                    {subtitleTracks.length === 0 && customSubtitles.length === 0 && (
+                      <p className="px-2 py-1.5 text-[11px] leading-relaxed text-slate-400">
+                        Mode otomatis aktif. Jika stasiun TV menyertakan trek teks (CC), subtitle langsung muncul; jika tidak tersedia, Anda dapat memuat file .srt / .vtt.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Subtitle Size & Sync Controls */}
+                  <div className="mt-3 border-t border-white/10 pt-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-slate-400">Ukuran Teks</span>
+                      <div className="flex gap-1">
+                        {(['sm', 'md', 'lg'] as SubtitleSize[]).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setSubtitleSize(sz)}
+                            className={`rounded-md px-2 py-1 text-[11px] font-medium ${
+                              subtitleSize === sz
+                                ? 'bg-white/15 text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {sz === 'sm' ? 'Kecil' : sz === 'md' ? 'Sedang' : 'Besar'}
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  )}
 
-                  <label className="mt-2.5 flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/20 bg-white/[0.03] px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-white/35 hover:text-white">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Muat File .SRT / .VTT</span>
-                    <input
-                      type="file"
-                      accept=".srt,.vtt"
-                      onChange={handleSubtitleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
+                    {selectedSubtitleTrack === -2 && (
+                      <div className="mt-2 flex items-center justify-between">
+                        <span className="text-[11px] text-slate-400">Sinkron Waktu</span>
+                        <div className="flex items-center gap-1 font-mono text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setSubtitleOffsetSec((o) => Number((o - 0.5).toFixed(1)))}
+                            className="rounded bg-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/20"
+                          >
+                            -0.5s
+                          </button>
+                          <span className="w-10 text-center text-slate-300 tabular-nums">
+                            {subtitleOffsetSec > 0 ? `+${subtitleOffsetSec}s` : `${subtitleOffsetSec}s`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSubtitleOffsetSec((o) => Number((o + 0.5).toFixed(1)))}
+                            className="rounded bg-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/20"
+                          >
+                            +0.5s
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <label className="mt-2.5 flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/20 bg-white/[0.03] px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-white/35 hover:text-white">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Muat File .SRT / .VTT</span>
+                      <input
+                        type="file"
+                        accept=".srt,.vtt"
+                        onChange={handleSubtitleFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
+
+          {/* Background Audio Lock-Screen Keep-Alive Toggle */}
+          <button
+            type="button"
+            onClick={() => setBackgroundAudio((b) => !b)}
+            title="Putar audio di latar saat layar terkunci / pindah aplikasi"
+            aria-label="Mode audio latar belakang"
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors hover:bg-white/10 ${
+              backgroundAudio ? 'text-emerald-400' : 'text-slate-300'
+            }`}
+          >
+            <Headphones className="h-4 w-4" />
+            <span className="hidden sm:inline">Latar</span>
+          </button>
+
+          {/* OLED Black Screen-Off Mode */}
+          <button
+            type="button"
+            onClick={() => onToggleScreenOff(true)}
+            title="Matikan layar (audio tetap jalan)"
+            aria-label="Aktifkan mode layar off"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <EyeOff className="h-4 w-4" />
+            <span className="hidden sm:inline">Layar Off</span>
+          </button>
 
           <button
             type="button"
@@ -1017,15 +1332,17 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={togglePiP}
-            title="Picture in Picture"
-            aria-label="Aktifkan Picture in Picture"
-            className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:flex"
-          >
-            <PictureInPicture2 className="h-4 w-4" />
-          </button>
+          {!isRadio && (
+            <button
+              type="button"
+              onClick={togglePiP}
+              title="Picture in Picture"
+              aria-label="Aktifkan Picture in Picture"
+              className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white sm:flex"
+            >
+              <PictureInPicture2 className="h-4 w-4" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -1042,6 +1359,80 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         </div>
       </div>
 
+      {/* Pure Black OLED Screen-Off Overlay (Audio continues uninterrupted) */}
+      {isScreenOff && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mode Layar Off"
+          onDoubleClick={() => onToggleScreenOff(false)}
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-between bg-black px-6 py-10 text-center select-none"
+        >
+          <div className="space-y-1 text-slate-600">
+            <p className="font-mono text-4xl font-semibold tracking-tight text-slate-500 tabular-nums sm:text-5xl">
+              {clockText}
+            </p>
+            <p className="text-xs text-slate-600">
+              Mode Layar Off · Audio Tetap Berjalan
+            </p>
+          </div>
+
+          <div className="max-w-md space-y-2">
+            <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
+              {isRadio ? <Radio className="h-3.5 w-3.5" /> : <Headphones className="h-3.5 w-3.5" />}
+              <span>{channel.frequency || channel.category}</span>
+              <span aria-hidden="true">·</span>
+              <span>{status === 'playing' ? 'Sedang Memutar' : 'Dijeda'}</span>
+            </div>
+            <h2 className="font-display text-lg font-semibold text-slate-300">
+              {channel.name}
+            </h2>
+            <p className="truncate text-xs text-slate-500">{channel.currentProgram}</p>
+
+            <div className="flex items-center justify-center gap-3 pt-4">
+              <button
+                type="button"
+                onClick={onPrevChannel}
+                aria-label="Saluran sebelumnya"
+                className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={status === 'playing' ? 'Jeda siaran' : 'Putar siaran'}
+                className="flex min-h-[56px] min-w-[56px] items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/15 hover:text-white"
+              >
+                {status === 'playing' ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6 translate-x-0.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={onNextChannel}
+                aria-label="Saluran berikutnya"
+                className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => onToggleScreenOff(false)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-5 py-2.5 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              <Sun className="h-4 w-4" />
+              <span>Nyalakan Layar</span>
+            </button>
+            <p className="text-[11px] text-slate-700">
+              Ketuk 2x di mana saja atau tekan ESC untuk membuka layar
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* In-Fullscreen Slide-Over Channel Switcher */}
       {isFullscreen && showChannelDrawer && channels.length > 0 && (
         <aside
@@ -1050,7 +1441,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         >
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
             <span className="font-display text-sm font-semibold text-white">
-              Ganti Saluran TV
+              Ganti Saluran TV &amp; Radio
             </span>
             <button
               type="button"

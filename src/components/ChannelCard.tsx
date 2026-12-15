@@ -1,5 +1,5 @@
 import React from 'react';
-import { Heart, Play } from 'lucide-react';
+import { Heart, Play, Radio } from 'lucide-react';
 import type { Channel } from '../types/tv';
 
 interface ChannelCardProps {
@@ -17,6 +17,8 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
   onSelect,
   onToggleFavorite,
 }) => {
+  const isRadio = channel.mediaType === 'radio' || channel.category === 'Radio';
+
   return (
     <div
       className={`group relative flex items-center justify-between gap-3 rounded-2xl border p-3.5 transition-colors duration-150 ${
@@ -35,11 +37,15 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
           style={{ backgroundColor: channel.accentColor }}
         >
           {channel.monogram}
-          {isActive && (
+          {isActive ? (
             <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#EF233C] text-white">
               <Play className="h-2.5 w-2.5 fill-current" />
             </span>
-          )}
+          ) : isRadio ? (
+            <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#0A0B0F] text-slate-200 ring-1 ring-white/20">
+              <Radio className="h-2.5 w-2.5" />
+            </span>
+          ) : null}
         </div>
 
         <div className="min-w-0 flex-1">
@@ -53,7 +59,7 @@ export const ChannelCard: React.FC<ChannelCardProps> = ({
           </div>
           <p className="mt-0.5 truncate text-xs text-slate-300">{channel.currentProgram}</p>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
-            <span>{channel.category}</span>
+            <span>{channel.frequency ? `${channel.category} · ${channel.frequency}` : channel.category}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono">{channel.quality}</span>
             <span aria-hidden="true">·</span>
