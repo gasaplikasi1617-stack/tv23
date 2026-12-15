@@ -5,6 +5,8 @@ export type ChannelCategory =
   | 'Olahraga'
   | 'Berita'
   | 'Hiburan'
+  | 'Dokumenter & Alam'
+  | 'Anak-Anak'
   | 'Internasional'
   | 'Daerah & Religi';
 

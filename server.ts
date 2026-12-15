@@ -18,6 +18,8 @@ interface ParsedChannel {
     | 'Olahraga'
     | 'Berita'
     | 'Hiburan'
+    | 'Dokumenter & Alam'
+    | 'Anak-Anak'
     | 'Internasional'
     | 'Daerah & Religi';
   country: string;
@@ -135,6 +137,31 @@ function mapCategory(
     return 'Daerah & Religi';
   }
   if (
+    hay.includes('kids') ||
+    hay.includes('child') ||
+    hay.includes('cartoon') ||
+    hay.includes('nickelodeon') ||
+    hay.includes('baby') ||
+    hay.includes('anak') ||
+    hay.includes('anim')
+  ) {
+    return 'Anak-Anak';
+  }
+  if (
+    hay.includes('documentary') ||
+    hay.includes('discovery') ||
+    hay.includes('animal') ||
+    hay.includes('wild') ||
+    hay.includes('earth') ||
+    hay.includes('nature') ||
+    hay.includes('natgeo') ||
+    hay.includes('national geographic') ||
+    hay.includes('science') ||
+    hay.includes('history')
+  ) {
+    return 'Dokumenter & Alam';
+  }
+  if (
     hay.includes('movie') ||
     hay.includes('cinema') ||
     hay.includes('film') ||
@@ -151,8 +178,6 @@ function mapCategory(
     hay.includes('series') ||
     hay.includes('entertain') ||
     hay.includes('music') ||
-    hay.includes('kids') ||
-    hay.includes('anim') ||
     hay.includes('trans') ||
     hay.includes('gtv')
   ) {
@@ -247,11 +272,15 @@ function parseM3U(
             currentProgram:
               category === 'Film & Box Office'
                 ? 'Pemutaran Film Pilihan 24 Jam'
-                : category === 'Olahraga'
-                  ? 'Siaran Langsung Olahraga'
-                  : category === 'Berita'
-                    ? 'Laporan Berita Terkini'
-                    : 'Siaran Langsung 24 Jam',
+                : category === 'Dokumenter & Alam'
+                  ? 'Dokumenter Sains, Alam & Satwa'
+                  : category === 'Anak-Anak'
+                    ? 'Kartun & Edukasi Anak'
+                    : category === 'Olahraga'
+                      ? 'Siaran Langsung Olahraga'
+                      : category === 'Berita'
+                        ? 'Laporan Berita Terkini'
+                        : 'Siaran Langsung 24 Jam',
             nextProgram: 'Program Pilihan Berikutnya',
             scheduleTime: /\[Not 24\/7\]/i.test(currentMeta.rawName) ? 'Terjadwal' : '24 Jam',
             accentColor: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
@@ -280,11 +309,17 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
   }
 
   try {
-    const [idRes, moviesRes, sportsRes] = await Promise.all([
+    const [idRes, moviesRes, docRes, kidsRes, sportsRes] = await Promise.all([
       fetch('https://iptv-org.github.io/iptv/countries/id.m3u', {
         signal: AbortSignal.timeout(7000),
       }),
       fetch('https://iptv-org.github.io/iptv/categories/movies.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+      fetch('https://iptv-org.github.io/iptv/categories/documentary.m3u', {
+        signal: AbortSignal.timeout(7000),
+      }),
+      fetch('https://iptv-org.github.io/iptv/categories/kids.m3u', {
         signal: AbortSignal.timeout(7000),
       }),
       fetch('https://iptv-org.github.io/iptv/categories/sports.m3u', {
@@ -294,33 +329,57 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
 
     const idText = idRes.ok ? await idRes.text() : '';
     const moviesText = moviesRes.ok ? await moviesRes.text() : '';
+    const docText = docRes.ok ? await docRes.text() : '';
+    const kidsText = kidsRes.ok ? await kidsRes.text() : '';
     const sportsText = sportsRes.ok ? await sportsRes.text() : '';
 
     const idChannels = parseM3U(idText, {
       country: 'Indonesia',
       language: 'Indonesia',
       source: 'iptv-org',
-      startIndex: 39,
-      limit: 65,
+      startIndex: 54,
+      limit: 60,
     });
 
     const movieChannels = parseM3U(moviesText, {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 39 + idChannels.length,
-      limit: 30,
+      startIndex: 54 + idChannels.length,
+      limit: 25,
+    }).filter((ch) => ch.streamUrl.startsWith('https://'));
+
+    const docChannels = parseM3U(docText, {
+      country: 'Internasional',
+      language: 'English',
+      source: 'iptv-org',
+      startIndex: 54 + idChannels.length + movieChannels.length,
+      limit: 25,
+    }).filter((ch) => ch.streamUrl.startsWith('https://'));
+
+    const kidsChannels = parseM3U(kidsText, {
+      country: 'Internasional',
+      language: 'English',
+      source: 'iptv-org',
+      startIndex: 54 + idChannels.length + movieChannels.length + docChannels.length,
+      limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
     const sportsChannels = parseM3U(sportsText, {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 39 + idChannels.length + movieChannels.length,
+      startIndex: 54 + idChannels.length + movieChannels.length + docChannels.length + kidsChannels.length,
       limit: 20,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
-    const combined = [...idChannels, ...movieChannels, ...sportsChannels];
+    const combined = [
+      ...idChannels,
+      ...movieChannels,
+      ...docChannels,
+      ...kidsChannels,
+      ...sportsChannels,
+    ];
     if (combined.length > 0) {
       cachedIptvChannels = combined;
       cacheUpdatedAt = Date.now();

@@ -12,12 +12,15 @@ import {
   Play,
   RefreshCw,
   Server,
+  Subtitles,
   Tv,
+  Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import type { Channel, StreamMode } from '../types/tv';
+import { parseSubtitleText, type SubtitleCue } from '../utils/subtitles';
 
 interface LiveTVPlayerProps {
   channel: Channel;
@@ -37,6 +40,14 @@ interface QualityOption {
   index: number;
   label: string;
 }
+
+interface SubtitleTrackOption {
+  index: number;
+  name: string;
+  lang: string;
+}
+
+type SubtitleSize = 'sm' | 'md' | 'lg';
 
 export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   channel,
@@ -61,6 +72,14 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
   const [volume, setVolume] = useState(0.9);
   const [qualities, setQualities] = useState<QualityOption[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<number>(-1);
+  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackOption[]>([]);
+  const [selectedSubtitleTrack, setSelectedSubtitleTrack] = useState<number>(-1);
+  const [customSubtitles, setCustomSubtitles] = useState<SubtitleCue[]>([]);
+  const [customSubtitleName, setCustomSubtitleName] = useState<string>('');
+  const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
+  const [subtitleSize, setSubtitleSize] = useState<SubtitleSize>('md');
+  const [activeSubtitleText, setActiveSubtitleText] = useState<string>('');
+  const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState<number>(0);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
   const [showControls, setShowControls] = useState(true);
@@ -90,6 +109,10 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     setErrorMessage('');
     setQualities([]);
     setSelectedQuality(-1);
+    setSubtitleTracks([]);
+    setSelectedSubtitleTrack(-1);
+    setActiveSubtitleText('');
+    setShowSubtitleMenu(false);
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -119,11 +142,24 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         lowLatencyMode: true,
         backBufferLength: 30,
         maxBufferLength: 20,
+        enableWebVTT: true,
+        enableCEA708Captions: true,
       });
+      hls.subtitleDisplay = false;
       hlsRef.current = hls;
 
       hls.loadSource(playbackUrl);
       hls.attachMedia(video);
+
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+        if (cancelled) return;
+        const tracks: SubtitleTrackOption[] = (data.subtitleTracks || []).map((t, idx) => ({
+          index: idx,
+          name: t.name || t.lang || `Subtitle ${idx + 1}`,
+          lang: t.lang || '',
+        }));
+        setSubtitleTracks(tracks);
+      });
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         if (cancelled) return;
@@ -231,7 +267,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     if (hideTimerRef.current) {
       window.clearTimeout(hideTimerRef.current);
     }
-    if (status === 'playing' && !showChannelDrawer) {
+    if (status === 'playing' && !showChannelDrawer && !showSubtitleMenu) {
       hideTimerRef.current = window.setTimeout(() => {
         setShowControls(false);
       }, 3000);
@@ -243,7 +279,99 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     return () => {
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     };
-  }, [status, isFullscreen, showChannelDrawer]);
+  }, [status, isFullscreen, showChannelDrawer, showSubtitleMenu]);
+
+  // Sync embedded HLS/TextTrack cues or uploaded SRT/VTT cues to activeSubtitleText
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (selectedSubtitleTrack === -2 && customSubtitles.length > 0) {
+      const updateCustomCue = () => {
+        const t = video.currentTime + subtitleOffsetSec;
+        const matched = customSubtitles.filter((c) => t >= c.start && t <= c.end);
+        setActiveSubtitleText(matched.map((m) => m.text).join('\n'));
+      };
+      updateCustomCue();
+      video.addEventListener('timeupdate', updateCustomCue);
+      return () => {
+        video.removeEventListener('timeupdate', updateCustomCue);
+      };
+    }
+
+    if (selectedSubtitleTrack < 0) {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i].mode = 'disabled';
+      }
+      setActiveSubtitleText('');
+      return;
+    }
+
+    const syncTracks = () => {
+      const tracks = video.textTracks;
+      let combinedText = '';
+      let captionIndex = 0;
+      for (let i = 0; i < tracks.length; i++) {
+        const track = tracks[i];
+        if (track.kind !== 'subtitles' && track.kind !== 'captions') continue;
+        if (captionIndex === selectedSubtitleTrack) {
+          track.mode = 'hidden';
+          const cues = track.activeCues;
+          if (cues && cues.length > 0) {
+            const lines: string[] = [];
+            for (let j = 0; j < cues.length; j++) {
+              const cue = cues[j] as VTTCue;
+              if (cue.text) lines.push(cue.text.replace(/<[^>]+>/g, ''));
+            }
+            combinedText = lines.join('\n');
+          }
+        } else {
+          track.mode = 'disabled';
+        }
+        captionIndex++;
+      }
+      setActiveSubtitleText(combinedText);
+    };
+
+    const listeners: Array<{ track: TextTrack; fn: () => void }> = [];
+    for (let i = 0; i < video.textTracks.length; i++) {
+      const track = video.textTracks[i];
+      const fn = () => syncTracks();
+      track.addEventListener('cuechange', fn);
+      listeners.push({ track, fn });
+    }
+
+    const onAddTrack = (e: TrackEvent) => {
+      if (e.track) {
+        const fn = () => syncTracks();
+        e.track.addEventListener('cuechange', fn);
+        listeners.push({ track: e.track, fn });
+      }
+      if (!Hls.isSupported() && subtitleTracks.length === 0) {
+        const nativeList: SubtitleTrackOption[] = [];
+        for (let i = 0; i < video.textTracks.length; i++) {
+          const t = video.textTracks[i];
+          nativeList.push({
+            index: i,
+            name: t.label || t.language || `Subtitle ${i + 1}`,
+            lang: t.language || '',
+          });
+        }
+        setSubtitleTracks(nativeList);
+      }
+      syncTracks();
+    };
+
+    video.textTracks.addEventListener('addtrack', onAddTrack);
+    syncTracks();
+
+    return () => {
+      video.textTracks.removeEventListener('addtrack', onAddTrack);
+      for (const item of listeners) {
+        item.track.removeEventListener('cuechange', item.fn);
+      }
+    };
+  }, [selectedSubtitleTrack, customSubtitles, subtitleOffsetSec, subtitleTracks.length]);
 
   useEffect(() => {
     if (sleepMinutes <= 0) {
@@ -285,6 +413,33 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelIndex;
     }
+  };
+
+  const handleSelectSubtitleTrack = (trackIndex: number) => {
+    setSelectedSubtitleTrack(trackIndex);
+    if (hlsRef.current) {
+      hlsRef.current.subtitleTrack = trackIndex >= 0 ? trackIndex : -1;
+    }
+    setShowSubtitleMenu(false);
+  };
+
+  const handleSubtitleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      const parsed = parseSubtitleText(content);
+      if (parsed.length > 0) {
+        setCustomSubtitles(parsed);
+        setCustomSubtitleName(file.name);
+        setSelectedSubtitleTrack(-2);
+        if (hlsRef.current) hlsRef.current.subtitleTrack = -1;
+        setShowSubtitleMenu(false);
+      }
+    } catch {
+      // Ignore malformed subtitle file
+    }
+    e.target.value = '';
   };
 
   const enterFullscreen = async () => {
@@ -504,6 +659,28 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         </div>
       )}
 
+      {/* Live Subtitle Display Overlay */}
+      {activeSubtitleText && status !== 'error' && (
+        <div
+          aria-live="polite"
+          className={`pointer-events-none absolute inset-x-4 z-10 flex justify-center transition-all duration-200 ${
+            showControls || status !== 'playing' ? 'bottom-16 sm:bottom-20' : 'bottom-5 sm:bottom-8'
+          }`}
+        >
+          <p
+            className={`max-w-3xl whitespace-pre-line rounded-lg bg-black/80 px-3.5 py-1.5 text-center font-sans font-medium text-white shadow-lg backdrop-blur-xs ${
+              subtitleSize === 'sm'
+                ? 'text-xs sm:text-sm'
+                : subtitleSize === 'lg'
+                  ? 'text-base sm:text-xl leading-snug'
+                  : 'text-sm sm:text-base leading-snug'
+            }`}
+          >
+            {activeSubtitleText}
+          </p>
+        </div>
+      )}
+
       {/* Bottom Broadcast Control Bar */}
       <div
         className={`absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 py-2.5 transition-opacity duration-200 sm:px-4 ${
@@ -586,6 +763,160 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
               ))}
             </select>
           )}
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowSubtitleMenu((v) => !v)}
+              title="Pengaturan Subtitle (CC)"
+              aria-label="Pengaturan Subtitle"
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors hover:bg-white/10 ${
+                selectedSubtitleTrack !== -1 ? 'text-[#EF233C]' : 'text-slate-200 hover:text-white'
+              }`}
+            >
+              <Subtitles className="h-4 w-4" />
+              <span className="hidden font-mono sm:inline">CC</span>
+            </button>
+
+            {showSubtitleMenu && (
+              <div
+                role="dialog"
+                aria-label="Menu Subtitle"
+                className="absolute bottom-12 right-0 z-30 w-72 rounded-2xl border border-white/15 bg-[#11131A]/95 p-3.5 text-left shadow-2xl backdrop-blur-md"
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="font-display text-xs font-semibold text-white">
+                    Subtitle / Teks Siaran
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSubtitleMenu(false)}
+                    aria-label="Tutup menu subtitle"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="mt-2.5 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSubtitleTrack(-1)}
+                    className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                      selectedSubtitleTrack === -1
+                        ? 'bg-[#EF233C]/20 text-white'
+                        : 'text-slate-300 hover:bg-white/5'
+                    }`}
+                  >
+                    <span>Mati (Off)</span>
+                    {selectedSubtitleTrack === -1 && (
+                      <span className="font-mono text-[10px] text-[#EF233C]">Aktif</span>
+                    )}
+                  </button>
+
+                  {subtitleTracks.map((t) => (
+                    <button
+                      key={t.index}
+                      type="button"
+                      onClick={() => handleSelectSubtitleTrack(t.index)}
+                      className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                        selectedSubtitleTrack === t.index
+                          ? 'bg-[#EF233C]/20 text-white'
+                          : 'text-slate-300 hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="truncate">{t.name}</span>
+                      {t.lang && (
+                        <span className="font-mono text-[10px] uppercase text-slate-400">
+                          {t.lang}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+
+                  {customSubtitles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSubtitleTrack(-2)}
+                      className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                        selectedSubtitleTrack === -2
+                          ? 'bg-[#EF233C]/20 text-white'
+                          : 'text-slate-300 hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="truncate">{customSubtitleName || 'File Subtitle'}</span>
+                      <span className="font-mono text-[10px] text-slate-400">SRT/VTT</span>
+                    </button>
+                  )}
+
+                  {subtitleTracks.length === 0 && customSubtitles.length === 0 && (
+                    <p className="px-2 py-1.5 text-[11px] leading-relaxed text-slate-400">
+                      Saluran ini tidak menyertakan trek teks bawaan. Anda dapat memuat berkas .srt atau .vtt dari perangkat.
+                    </p>
+                  )}
+                </div>
+
+                {/* Subtitle Size & Sync Controls */}
+                <div className="mt-3 border-t border-white/10 pt-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">Ukuran Teks</span>
+                    <div className="flex gap-1">
+                      {(['sm', 'md', 'lg'] as SubtitleSize[]).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => setSubtitleSize(sz)}
+                          className={`rounded-md px-2 py-1 text-[11px] font-medium ${
+                            subtitleSize === sz
+                              ? 'bg-white/15 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {sz === 'sm' ? 'Kecil' : sz === 'md' ? 'Sedang' : 'Besar'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {selectedSubtitleTrack === -2 && (
+                    <div className="mt-2 flex items-center justify-between">
+                      <span className="text-[11px] text-slate-400">Sinkron Waktu</span>
+                      <div className="flex items-center gap-1 font-mono text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setSubtitleOffsetSec((o) => Number((o - 0.5).toFixed(1)))}
+                          className="rounded bg-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/20"
+                        >
+                          -0.5s
+                        </button>
+                        <span className="w-10 text-center text-slate-300 tabular-nums">
+                          {subtitleOffsetSec > 0 ? `+${subtitleOffsetSec}s` : `${subtitleOffsetSec}s`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSubtitleOffsetSec((o) => Number((o + 0.5).toFixed(1)))}
+                          className="rounded bg-white/10 px-2 py-0.5 text-slate-200 hover:bg-white/20"
+                        >
+                          +0.5s
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <label className="mt-2.5 flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/20 bg-white/[0.03] px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-white/35 hover:text-white">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Muat File .SRT / .VTT</span>
+                    <input
+                      type="file"
+                      accept=".srt,.vtt"
+                      onChange={handleSubtitleFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
