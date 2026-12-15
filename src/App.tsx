@@ -30,34 +30,48 @@ type MobileTab = 'beranda' | 'tv' | 'radio' | 'favorit';
 
 const TV_CATEGORIES: FilterTab[] = [
   'Semua',
-  'Nasional',
-  'TV Kabel',
   'Olahraga',
+  'TV Kabel',
+  'Nasional',
   'Film & Box Office',
-  'Dokumenter & Alam',
-  'Anak-Anak',
+  'Daerah & Religi',
   'Berita',
   'Hiburan',
+  'Dokumenter & Alam',
+  'Anak-Anak',
   'Internasional',
-  'Daerah & Religi',
   'Favorit',
 ];
 
 const ALL_CATEGORIES: FilterTab[] = [
   'Semua',
-  'Nasional',
-  'TV Kabel',
   'Olahraga',
+  'TV Kabel',
+  'Nasional',
   'Film & Box Office',
-  'Dokumenter & Alam',
-  'Anak-Anak',
+  'Daerah & Religi',
   'Berita',
   'Hiburan',
+  'Dokumenter & Alam',
+  'Anak-Anak',
   'Internasional',
-  'Daerah & Religi',
   'Radio',
   'Favorit',
 ];
+
+const CATEGORY_ORDER: Record<string, number> = {
+  'Olahraga': 1,
+  'TV Kabel': 2,
+  'Nasional': 3,
+  'Film & Box Office': 4,
+  'Daerah & Religi': 5,
+  'Berita': 6,
+  'Hiburan': 7,
+  'Dokumenter & Alam': 8,
+  'Anak-Anak': 9,
+  'Internasional': 10,
+  'Radio': 11,
+};
 
 const RADIO_REGIONS: RadioRegionTab[] = [
   'Semua',
@@ -163,6 +177,12 @@ export default function App() {
         seenNames.add(rc.name.toLowerCase());
       }
     }
+    merged.sort((a, b) => {
+      const rankA = CATEGORY_ORDER[a.category] ?? 99;
+      const rankB = CATEGORY_ORDER[b.category] ?? 99;
+      return rankA - rankB;
+    });
+
     return merged;
   }, [remoteChannels]);
 

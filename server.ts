@@ -136,6 +136,12 @@ function mapCategory(
     hay.includes('relig') ||
     hay.includes('dakwah') ||
     hay.includes('islam') ||
+    hay.includes('rodja') ||
+    hay.includes('surau') ||
+    hay.includes('tv mu') ||
+    hay.includes('tvmu') ||
+    hay.includes('bahjah') ||
+    hay.includes('nabawi') ||
     hay.includes('tvri ') ||
     hay.includes('kupang') ||
     hay.includes('jogja') ||
