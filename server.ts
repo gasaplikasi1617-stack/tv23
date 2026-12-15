@@ -138,6 +138,13 @@ function mapCategory(
     hay.includes('islam') ||
     hay.includes('rodja') ||
     hay.includes('surau') ||
+    hay.includes('ashiil') ||
+    hay.includes('salam') ||
+    hay.includes('mqtv') ||
+    hay.includes('al-iman') ||
+    hay.includes('aliman') ||
+    hay.includes('makkah') ||
+    hay.includes('quran') ||
     hay.includes('tv mu') ||
     hay.includes('tvmu') ||
     hay.includes('bahjah') ||
