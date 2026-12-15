@@ -391,7 +391,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Indonesia',
       language: 'Indonesia',
       source: 'iptv-org',
-      startIndex: 89,
+      startIndex: 136,
       limit: 60,
     });
 
@@ -399,7 +399,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Malaysia',
       language: 'Melayu/EN',
       source: 'iptv-org',
-      startIndex: 89 + idChannels.length,
+      startIndex: 136 + idChannels.length,
       limit: 15,
     });
 
@@ -407,7 +407,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Singapura',
       language: 'English/ZH',
       source: 'iptv-org',
-      startIndex: 89 + idChannels.length + myChannels.length,
+      startIndex: 136 + idChannels.length + myChannels.length,
       limit: 15,
     });
 
@@ -415,7 +415,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       country: 'Internasional',
       language: 'English',
       source: 'iptv-org',
-      startIndex: 89 + idChannels.length + myChannels.length + sgChannels.length,
+      startIndex: 136 + idChannels.length + myChannels.length + sgChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -424,7 +424,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       language: 'English',
       source: 'iptv-org',
       startIndex:
-        89 + idChannels.length + myChannels.length + sgChannels.length + movieChannels.length,
+        136 + idChannels.length + myChannels.length + sgChannels.length + movieChannels.length,
       limit: 25,
     }).filter((ch) => ch.streamUrl.startsWith('https://'));
 
@@ -433,7 +433,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       language: 'English',
       source: 'iptv-org',
       startIndex:
-        89 +
+        136 +
         idChannels.length +
         myChannels.length +
         sgChannels.length +
@@ -447,7 +447,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
       language: 'English',
       source: 'iptv-org',
       startIndex:
-        89 +
+        136 +
         idChannels.length +
         myChannels.length +
         sgChannels.length +
@@ -487,7 +487,7 @@ async function fetchIptvOrgDirectory(): Promise<ParsedChannel[]> {
               .join(' · ');
             const stateLabel = String(st.state || 'Indonesia').trim() || 'Indonesia';
             const num =
-              89 +
+              136 +
               idChannels.length +
               myChannels.length +
               sgChannels.length +

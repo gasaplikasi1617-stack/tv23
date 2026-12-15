@@ -197,7 +197,9 @@ export default function App() {
         ch.name.toLowerCase().includes(q) ||
         ch.category.toLowerCase().includes(q) ||
         ch.country.toLowerCase().includes(q) ||
-        ch.currentProgram.toLowerCase().includes(q)
+        ch.currentProgram.toLowerCase().includes(q) ||
+        (ch.frequency && ch.frequency.toLowerCase().includes(q)) ||
+        ch.language.toLowerCase().includes(q)
       );
     });
   }, [allChannels, activeFilter, favorites, searchQuery]);
