@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Bell, X } from 'lucide-react';
 
 interface PrayerEntry {
@@ -63,7 +63,27 @@ export const AdhanNotifier: React.FC = () => {
     time: string;
     city: string;
     tzLabel: string;
+    isTest?: boolean;
   } | null>(null);
+
+  const triggerTestPopup = useCallback(
+    (payload: PrayerTimesPayload | null) => {
+      const currentHHMM = getLocalHHMM();
+      const nextPrayer =
+        payload?.prayers.find((p) => p.time >= currentHHMM) ||
+        payload?.prayers[0] || { name: 'Maghrib', time: '18:02' };
+
+      setActiveAdhan({
+        name: nextPrayer.name,
+        time: nextPrayer.time,
+        city: payload?.city || 'Jakarta',
+        tzLabel: payload?.tzLabel || 'WIB',
+        isTest: true,
+      });
+      playSoftAdhanChime();
+    },
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -78,6 +98,11 @@ export const AdhanNotifier: React.FC = () => {
         if (!cancelled && Array.isArray(data?.prayers)) {
           setSchedule(data);
           setLoadedDate(dateKey);
+
+          const params = new URLSearchParams(window.location.search);
+          if (params.get('testAdzan') === '1') {
+            triggerTestPopup(data);
+          }
         }
       } catch {
         // Silent background fetch; prayer schedule remains hidden
@@ -95,7 +120,13 @@ export const AdhanNotifier: React.FC = () => {
       cancelled = true;
       window.clearInterval(dateWatcher);
     };
-  }, [loadedDate]);
+  }, [loadedDate, triggerTestPopup]);
+
+  useEffect(() => {
+    const onTest = () => triggerTestPopup(schedule);
+    window.addEventListener('rt23tv:test-adhan', onTest);
+    return () => window.removeEventListener('rt23tv:test-adhan', onTest);
+  }, [schedule, triggerTestPopup]);
 
   useEffect(() => {
     if (!schedule || schedule.prayers.length === 0) return;
@@ -124,7 +155,7 @@ export const AdhanNotifier: React.FC = () => {
     };
 
     checkAdhanTime();
-    const timer = window.setInterval(checkAdhanTime, 10_000);
+    const timer = window.setInterval(checkAdhanTime, 5_000);
     return () => window.clearInterval(timer);
   }, [schedule]);
 

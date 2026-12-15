@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Heart,
   Home,
   Maximize2,
@@ -490,6 +491,16 @@ export default function App() {
                     className={`h-3 w-3 ${isCurrentFavorite ? 'fill-[#EF233C] text-[#EF233C]' : ''}`}
                   />
                   <span>{isCurrentFavorite ? 'Favorit' : 'Simpan'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('rt23tv:test-adhan'))}
+                  title="Pengingat Adzan"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-[#13151C] px-2.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <Bell className="h-3 w-3 text-emerald-400" />
+                  <span>Adzan</span>
                 </button>
               </div>
             </div>
