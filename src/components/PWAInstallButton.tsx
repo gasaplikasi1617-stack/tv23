@@ -63,7 +63,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-white/20 sm:hidden" />
               <div className="flex items-start justify-between gap-4">
                 <h3 id="ios-install-title" className="font-display text-lg font-semibold text-white">
-                  Pasang BitTV di iPhone / iPad
+                  Pasang RT23TV di iPhone / iPad
                 </h3>
                 <button
                   type="button"
@@ -89,7 +89,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="font-mono text-xs font-semibold text-[#EF233C]">03.</span>
-                  <span>Ketuk <strong className="text-white">Add</strong> untuk menjalankan BitTV layar penuh.</span>
+                  <span>Ketuk <strong className="text-white">Add</strong> untuk menjalankan RT23TV layar penuh.</span>
                 </li>
               </ol>
               <button

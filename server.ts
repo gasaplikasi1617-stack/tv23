@@ -543,7 +543,7 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'bittv-server' });
+    res.json({ ok: true, service: 'rt23tv-server' });
   });
 
   app.get('/api/channels', async (_req, res) => {
@@ -569,7 +569,7 @@ async function startServer() {
         const upstream = await fetch(valid.toString(), {
           signal: AbortSignal.timeout(10000),
           headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; BitTV-PWA/1.0)',
+            'User-Agent': 'Mozilla/5.0 (compatible; RT23TV-PWA/1.0)',
           },
         });
         if (!upstream.ok) {
@@ -754,7 +754,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`BitTV server listening on http://0.0.0.0:${PORT}`);
+    console.log(`RT23TV server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

@@ -382,11 +382,11 @@ export default function App() {
   };
 
   const handleShareChannel = async () => {
-    const shareText = `Nonton ${activeChannel.name} gratis di BitTV`;
+    const shareText = `Nonton ${activeChannel.name} gratis di RT23TV`;
     try {
       if (navigator.share) {
         await navigator.share({
-          title: `BitTV — ${activeChannel.name}`,
+          title: `RT23TV — ${activeChannel.name}`,
           text: shareText,
           url: window.location.href,
         });
@@ -435,11 +435,11 @@ export default function App() {
           >
             <img
               src="/logo.png"
-              alt="BitTV"
+              alt="RT23TV"
               className="h-7 w-7 rounded-lg object-cover shrink-0"
             />
             <span>
-              Bit<span className="text-[#EF233C]">TV</span>
+              RT23<span className="text-[#EF233C]">TV</span>
             </span>
           </a>
 

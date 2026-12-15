@@ -23,8 +23,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'BitTV — Nonton TV & Olahraga Gratis',
-          short_name: 'BitTV',
+          name: 'RT23TV — Nonton TV & Olahraga Gratis',
+          short_name: 'RT23TV',
           description: 'Aplikasi PWA nonton siaran TV lokal, olahraga, berita, dan saluran internasional gratis secara langsung tanpa registrasi.',
           theme_color: '#0A0B0F',
           background_color: '#0A0B0F',

@@ -357,7 +357,7 @@ export const LiveTVPlayer: React.FC<LiveTVPlayerProps> = ({
         artist: channel.frequency
           ? `${channel.frequency} · ${channel.currentProgram}`
           : channel.currentProgram,
-        album: isRadio ? 'BitTV Radio Live' : 'BitTV Live',
+        album: isRadio ? 'RT23TV Radio Live' : 'RT23TV Live',
         artwork: [
           { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
           { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
